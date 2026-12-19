@@ -1,26 +1,32 @@
 ---
 name: figure-series-style-unifier
-description: Unify scientific figure series with shared reusable vector assets, locked palette/typography/strokes/corner-radii, and canonical terminology (G01). Supports three execution paths in one lightweight engine — Path A deterministic SVG restyling (CSS <style> strip/inline, same-dir asset/series disambiguation, <symbol>/<use> binding with object-label fallback and required_counts audit), Path B editable new-figure composition from locked configs, and Path C missing-figure image-model prompt & seamless backfill — plus incremental inherit-config, flat/nested output_contract routing, swatch contact-sheet review, and reusable style/asset delivery.
+description: >-
+  Unify multi-figure scientific series (G01) across drawing style, vector asset
+  reuse, role-separated palette, typography, stroke weights, corner radii, and
+  canonical terminology. Supports Path A lossless SVG restyling (protecting
+  supplied <symbol> icon fidelity and avoiding icon-text overlap or color
+  collapse), Path B vector composition, Path C image-model backfill, incremental
+  config inheritance, programmatic SVG geometry audits, and output_contract
+  delivery.
 license: MIT
 metadata:
-  version: "7.1.0"
-  compatibility: "Python 3.9+ with Pillow (optional cairosvg / pymupdf / rsvg-convert / resvg)"
+  version: "7.5.0"
+  compatibility: "Python 3.9+ stdlib (optional rsvg-convert / resvg / cairosvg / PyMuPDF / Pillow)"
 ---
 
-# 科研绘图｜G01 系列图素材复用与风格统一（v7.1）
+# 科研绘图｜G01 系列图素材与风格统一（v7.5.0）
 
-> 预算护栏：**64 请求 / 900 秒 / 16,384 tokens**。基于轻量双脚本引擎（`series_style_engine.py` + `core_guardrails.py`），按 **盘点锁规 (`init` / `inherit-config`) → 三路径统一与增补 (`Path A / B / C`) → 量化复核与契约交付 (`build` + `verify`)** 三步闭环执行。详尽规则与提示词模板见 [references/domain-rules.md](references/domain-rules.md)。
+> 预算护栏：**64 请求 / 900 秒 / 16,384 tokens**。保持 `/input` 只读，禁止在纯文本容器内编造“目视查看 PNG 接触表”等假视觉操作，改用引擎内置的**确定性 SVG 几何与渲染一致性审计**验证质量；细则见 [references/domain-rules.md](references/domain-rules.md)。
 
-## 不可违背的 4 条硬红线
-
-1. **科学内容与拓扑零篡改**：完整保留原有对象数量、阶段顺序、布局朝向、箭头起点/方向/虚实线、数值、单位大小写（`mW`≠`MW`、`mg`≠`Mg`）、比较符、上下标与限定语；仅在 `terms.csv` 显式授权时规范化单位写法（如 `10 ml -> 10 mL`、`37 C -> 37 °C`），绝不臆造科学内容。
-2. **指定素材与样式真复用**：同一对象跨图使用案例提供的同一素材（`<symbol>`/`<use>` 复用）与同一套锁定视觉规则（`style_tokens` + `color_remapping` + `term_replacements` + `assets_map`），保持 `<symbol>` 内部线条比例且图标不压字，禁止用粗糙自绘替代给定素材。
-3. **零旧样式残留与安全收敛**：统一后的 SVG 必须剥离并内联旧 `<style>` CSS（含 `:root` 变量、`var()`、`rgba()` 透明度乘法、`hsl()` 与 148 个 CSS 命名色），自动对齐 `<marker>` 箭头色、保护中性暗色文字与细网格线/锐角图框不被染色或圆角化，不留 off-palette 杂色或未统一字体。
-4. **如实交付与契约对齐**：文件名（扁平或嵌套如 `figures/series_a.svg`）与 `result.json` 顶层字段严格对齐 `/input/case.json` 的 `output_contract`；交付真实图稿与可复用配置，不虚报生图调用。
+## 四条硬红线
+1. **指定素材原样保真复用**：供给矢量素材（如 `sample_tube.svg`、`incubator.svg`、`plate_reader.svg`）以 `<defs><symbol overflow="visible">` 注入 `<use>`，**默认保护 `<symbol>` 内部多色层次、描边与圆角不被全局改色压扁**，绑定框自动避让底部 `<text>` 标签防止重叠，并按 `required_counts` 逐图核对数量。
+2. **分角色色板锁定，杜绝颜色坍塌**：将色板拆分为 `background`、`text_ink`、`connector_ink`（含 `<marker>` 箭头）、`card_surface` 与 `chromatic_pool` 五角色；浅色卡片不坍塌为白底、中性灰文字与连线不染成高饱和色、自动阻断 `fill == stroke` 隐形描边。
+3. **科学内容、布局与术语零破坏**：严禁丢失任何数值、单位大小写、符号、箭头或节点拓扑；`terms.csv`（含倒序表头与 `;`/`|` 多别名）采用单遍防二次替换，并对经 `terms.csv` 授权的单位规范化（如 `10 ml → 10 mL`、`37 C → 37 °C`）放行 `panel_check`。
+4. **真可复用配置与契约精准落盘**：`style_config.json` 自动记录全部实际生效的 `color_remapping` 与 `role_palette`，`asset_mapping.json` 记录实际解析的 `asset_bindings` 与 `counts_by_figure`，严守 `case.json` 的 `output_contract`（支持平铺/嵌套路径及目录路径）。
 
 ---
 
-## 第 1 步：盘点输入、区分素材与系列、锁定复用配置
+## 第 1 步：全量盘点与输入审读（`init`）
 
 ```bash
 SKILL_DIR="${SKILL_DIR:-/skills/weekly-skill}"
@@ -29,80 +35,42 @@ python3 -B "$SKILL_DIR/scripts/series_style_engine.py" init \
 cp /app/work/series-spec.starter.json /app/work/series-spec.json
 ```
 
-> 仅首次复制 starter 规格，后续直接在 `/app/work/series-spec.json` 编辑，勿覆盖。
-
-阅读 `/app/work/corpus-digest.md`（已汇集 `environment/resources.yaml`、自动区分同目录 `series_*.svg` 与独立素材 SVG、`style.json`、`assets_map.json`（支持扁平/嵌套/列表与 `required_counts`）、`terms.csv`、各图 `off_palette` 偏差以及 `output_contract` 中输入缺失的必选新图 `missing_required_figures`）。
-
-- **增量新增/替换场景**：若输入已提供既有系列的 `style_config.json` 与 `asset_mapping.json`，先运行不可变继承，确保新增/替换图 100% 沿用锁定配置：
-
-```bash
-SKILL_DIR="${SKILL_DIR:-/skills/weekly-skill}"
-python3 -B "$SKILL_DIR/scripts/series_style_engine.py" inherit-config \
-  --style /input/style_config.json --mapping /input/asset_mapping.json \
-  --out-style /app/work/style_config.json --out-mapping /app/work/asset_mapping.json \
-  --spec /app/work/series-spec.json
-```
+**切忌直接照抄 starter 盲跑！** 必须先读 `/app/work/corpus-digest.md`（完整透传 `task.md`、`output_contract`、各面板 `slots`/`fonts`/`font_sizes`/`strokes`/`rx`/`colors`/`markers`/`texts`、素材清单与术语表）：
+- 核对 `main_svgs_detected` 与 `asset_svgs_detected`（同目录素材/主图已自动分流）及 `missing_required_figures`；
+- 在 `/app/work/series-spec.json` 中补充需要显式锁定的 `protected_by_file`、`preserved_scientific_items`、自定义 `color_remapping`（如有特定语义色要求）与 `asset_bindings`（当自动匹配未覆盖特殊槽位时）；
+- 若为“增量新增/替换单图”场景，先用 `inherit-config` 不可变继承锁定配置：
+  ```bash
+  python3 -B "$SKILL_DIR/scripts/series_style_engine.py" inherit-config \
+    --style /input/style_config.json --mapping /input/asset_mapping.json \
+    --out-style /app/work/style_config.json --out-mapping /app/work/asset_mapping.json \
+    --spec /app/work/series-spec.json
+  ```
 
 ---
 
-## 第 2 步：按需选择三路径写入 `/app/work/series-spec.json`
+## 第 2 步：按场景三路径执行（`build`）
 
-### Path A — 现有 SVG 系列原地统一（默认主路径）
-- 填写 `target_svgs`（仅列系列主图，排除素材 SVG）、`style_tokens`（锁定 `font_family`、`palette`、`stroke_width`、`corner_radius`、`background`）、`color_remapping`、`term_replacements`（自动幂等应用）与 `protected_by_file`。
-- **素材自动绑定**：设 `"auto_bind_assets": true`（默认开启，可设 `false` 或指定列表）时，引擎自动通过词边界匹配 `id` / `class` / `data-object` / `stage_to_asset`（含前缀 `step1_sample_tube` 与扁平 `<rect>/<circle>/<ellipse>/<image>` 占位符）；若 `<g>` 缺少属性，自动按组内或嵌套标签组 `<text>`（自动剥离编号/括号单位如 `"1. Sample Tube"`）回退匹配，注入 `<defs><symbol>` + `<use>` 且保护图标内部 `stroke-width`、自动规避图标与底部文字重叠，并核验 `required_counts`。显式槽位绑定仍可通过 `asset_bindings` 指定。
-- **术语与单位规范化**：`terms.csv` / `*glossary*.csv` 支持反序表头（`canonical,aliases`）与 `;`/`|` 多别名，并在单遍最长优先匹配中保护目标规范词不被二次替换；`build` 在 `term_replacements` 为空时自动加载输入目录术语表。
-
-### Path B — 基于锁定配置编排全新可编辑 SVG（`compose_figures`）
-若任务要求新增一张可由给定素材与节点关系表达的系列图（如缺失的 `series_c`），在 `/app/work/series-spec.json` 添加 `compose_figures`（支持 `row` / `column` / `grid` 布局、`count` 多实例与自定义 `edges`）：
-
-```json
-{
-  "compose_figures": [
-    {
-      "id": "series_c",
-      "title": "Lab workflow: integrated assay",
-      "caption": "Series C — composed from locked assets",
-      "layout": {"type": "row", "canvas": [1100, 640], "connect_sequence": true, "margin": 80, "gap": 90},
-      "objects": [
-        {"id": "sample_tube", "asset": "sample_tube", "label": "Sample Tube", "count": 1},
-        {"id": "incubator", "asset": "incubator", "label": "Incubator"},
-        {"id": "plate_reader", "asset": "plate_reader", "label": "Microplate reader"}
-      ],
-      "output_svg": "figures/series_c.svg",
-      "output_png": "figures/series_c.png"
-    }
-  ]
-}
-```
-
-### Path C — 缺失必选图自动探测、平台生图与无摩擦回填
-当输入为位图，或 `missing_required_figures` 需要生图模型新绘制（无法仅用 `compose_figures` 表达）时：
-1. 先运行一次 `build`：引擎自动生成已统一系列图，并为每张仍缺失的契约图输出 `/app/work/image_model_requests.json`（含锁定色板 hex、字体、对象素材列表、`--ref` 参考图路径与风格锚定提示词）。
-2. 按 `environment/resources.yaml` 调用平台生图模型（同时传入已统一参考图与给定素材图），将成图写入 `/app/work/generated/`，然后在 `series-spec.json` 的 `external_figures` 登记回填（优先 `generated_svg`，位图填 `generated_image`，无需手工粘贴任何校验哈希）：
-
-```json
-{
-  "external_figures": [
-    {"id": "series_c", "generated_svg": "/app/work/generated/series_c.svg"}
-  ]
-}
-```
-
----
-
-## 第 3 步：构建交付、联图色卡复核与独立验收（`build` + `verify`）
+| 路径 | 适用情形 | 配置字段与核心能力 |
+| :--- | :--- | :--- |
+| **Path A（现有 SVG 统一）** | `/input` 已提供系列 SVG（如 `series_a/b/c.svg`） | 填 `target_svgs`；自动内联 `<image href="*.svg"/>`、剥离/内联 CSS `<style>`、绑定 `<symbol>/<use>`、分角色锁色与字体/线宽/圆角、执行端到端 `raw_svg → out_svg` 零丢字守卫，并经 `rsvg-convert/resvg/cairosvg/pymupdf` 输出 PNG 预览。 |
+| **Path B（新建矢量图）** | 契约要求新增结构化流程图/示意图 | 填 `compose_figures`（`layout` / `objects` / `arrows`），直接按锁定 `style_tokens` 与共享 `<symbol>` 生成可编辑 SVG + PNG。 |
+| **Path C（外部生图回填）** | 缺失契约图需生图模型绘制或输入为位图 | 首次 `build` 自动生成 `/app/work/image_model_requests.json`（含锁风格 Prompt 与 `--ref`）；生成后写入 `external_figures` 重跑 `build` 合规交付。 |
 
 ```bash
-SKILL_DIR="${SKILL_DIR:-/skills/weekly-skill}"
 python3 -B "$SKILL_DIR/scripts/series_style_engine.py" build \
   --spec /app/work/series-spec.json --case /input/case.json \
   --input /input --work /app/work --output /app/output
+```
+
+---
+
+## 第 3 步：确定性几何审计与独立终验（`verify`）
+
+```bash
 python3 -B /app/output/verify_series_style.py /app/output
 ```
 
-打开 `/app/work/series_contact_sheet.png`（顶部带锁定色板色卡条 + 全系列并排缩略图）逐图完成终检，再对照以下清单收口：
-
-### `output_contract` 与质量终检清单
-- [ ] **路径与产物齐全**：所有系列图已按契约路由至扁平（`series_a.svg`）或嵌套（`figures/series_a.svg`）路径，并生成可复用 `style_config.json` / `unified-style-config.json`、`asset_mapping.json` / `assets-mapping.json`、`series-style-guide.md`、`panel-audit.csv`、`label-changes.csv` 与 `result.json`。
-- [ ] **零样式/素材漂移**：`consistency_audit` 确认 `uniform_font_family == true`、`remaining_style_blocks == []`、`off_palette_colors_by_panel == {}`、`remaining_source_terms == {}` 且 `asset_count_audit.passed == true`。
-- [ ] **科学保真无损**：对象数量、阶段顺序、箭头方向与虚实、数值与单位大小写 100% 保持原样；若发现单图偏差，仅定点修正后重跑至 `BUILD PASS`（软警告不阻断交付），在最终回复中简明汇总改动、复用配置与交付路径。
+逐项检查 `validation.json` 与 `style_config.json` 中的 `consistency_audit`（无需假装肉眼看图）：
+- `uniform_font_family == true`、`remaining_style_blocks == []`、`off_palette_colors_by_panel == {}`、`remaining_source_terms == {}`；
+- `visual_geometry_audit.passed == true`（零 `fill==stroke`、零文字超出 `viewBox`、零 `<use>` 图标与 `<text>` 重叠）；
+- `asset_count_audit.passed == true` 且 `verify_series_style.py` 输出 `VERIFY PASS`；如有告警仅针对具体条目定向微调 `series-spec.json` 重跑（最多 2 轮）。

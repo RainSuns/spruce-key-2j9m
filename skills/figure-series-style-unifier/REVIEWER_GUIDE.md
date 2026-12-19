@@ -1,4 +1,4 @@
-# Reviewer Guide — `figure-series-style-unifier` (v7.1.0)
+# Reviewer Guide — `figure-series-style-unifier` (v4.1.1)
 
 ## 快速核查路径
 1. **入口与规则**：阅读 [SKILL.md](SKILL.md) 与 [references/domain-rules.md](references/domain-rules.md)，核对三路径闭环（Path A 矢量统一 / Path B 锁定配置新图编排 / Path C 缺失图生图请求与无摩擦回填）及增量 `inherit-config`。

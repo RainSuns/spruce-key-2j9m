@@ -1,18 +1,28 @@
-# 科研绘图·系列图的素材与风格统一（v7.1.0）
+# 科研绘图｜G01｜系列图的素材与风格统一 — 参赛 Skill 说明（v7.5.0）
 
-## 好任务
+## 一、好任务（解决什么真实问题）
 
-论文与汇报中的系列插图常出现同类对象画法不统一、旧 CSS 样式泄漏杂色、术语不规范，以及新增/替换单图时难以沿用既有风格与素材的问题。本 Skill 在保持轻量双脚本架构的前提下，覆盖“现有 SVG 系列统一（Path A）”、“基于锁定配置编排新图（Path B）”与“缺失必选图生图请求与回填（Path C）”三大场景，并支持 `inherit-config` 增量复用，在完整保留科学内容、对象数量、布局朝向、箭头方向与数值单位的前提下交付统一图稿与可复用配置。
+- **适用场景与典型输入**：面向多面板科研流程/机制系列图的风格与素材统一（SVG 系列面板 `series_a/b/c.svg`、`style.json`、共享矢量素材与 `assets_map.json`、跨图术语表 `terms.csv`），支持存量系列改色/统一排版/绑素材、按锁定配置增量新增系列图及跨图术语规范化。
+- **期望产出**：画法/配色/字体/线宽/圆角高度统一的可编辑 SVG 及 PNG 预览图、真正可复用的 `style_config.json`（含实际生效的 `color_remapping` 与分角色色板）与 `asset_mapping.json`（含解析后的 `asset_bindings` 与数量核验）、`series-style-guide.md` 与严格符合 `output_contract` 的 `result.json`。
+- **能力边界**：以矢量 SVG 确定性重构为主通道，缺失契约图可经 `image_model_requests.json` 协同外部生图模型回填；纯文本容器下不虚报“目视查看 PNG”，全部质量判断均基于确定性 XML/几何与像素一致性审计。
 
-## 好作品
+---
 
-以 [SKILL.md](SKILL.md) 为入口、双脚本引擎 `scripts/series_style_engine.py` + `scripts/core_guardrails.py` 驱动：
-1. **零样式泄漏的安全视觉锁**：解析并内联全部 `<style>`（作用域选择器、`:root` 变量、`var()`、`rgba()` 精确透明度乘积、`hsl()` 与全部 148 个 CSS 命名色）后剥离旧 `<style>` 块；安全锁定调色板、中性文字/箭头/ `<marker>` 配色、按簇保护的字号、有边框填充卡片圆角（不圆化锐角图框与细网格线）及 `<symbol>` 内部线宽保护。
-2. **全形态素材解析与防遮挡 `<symbol>`/`<use>` 复用**：自动区分同目录 `series_*.svg` 与素材 SVG，兼容 `assets`/`objects`/`icons`/`stage_assets` 等多形态 `assets_map.json`；支持 `<g>` 与扁平 `<rect>/<circle>/<ellipse>/<image>` 占位符、词边界前缀 ID（`step1_sample_tube`）及带序号/括号标签回退，并自动裁剪卡片底部文字区避免图标压字。
-3. **真幂等术语与三路径契约交付**：支持反序表头（`canonical,aliases`）、`;`/`|` 多别名、单遍防二次替换与 `terms.csv` 授权单位规范化（`10 ml -> 10 mL`、`37 C -> 37 °C`）无误报通过 `panel_check`；内置 `compose_figures` 新图编排、缺失契约图自动生成 `/app/work/image_model_requests.json` 与无校验摩擦回填、`inherit-config` 不可变继承、`rsvg-convert`/`resvg`/`cairosvg`/`pymupdf` 级联渲染与完整可复用配置交付。
+## 二、好作品（方案架构与核心升级）
 
-## 好效果
+在精瘦的 `series_style_engine.py` + `series_v75_helpers.py` + `core_guardrails.py` 架构下实现五大核心工程保障：
+1. **供给 `<symbol>` 素材保真与零重叠绑定**：`<symbol overflow="visible">` 保护素材原有多色层次、描边与小圆角不被全局改色压扁；自动内联 `<image href="*.svg"/>`，绑定 `<g>` 时保留外层卡片边框与嵌套标签组，并将 `<use>` 图标框自动裁剪在底部 `<text>` 之上，同时运行端到端 `raw_svg -> out_svg` 零丢字守卫。
+2. **分角色色板锁定（零颜色坍塌）**：将色板按 `background`、`text_ink`、`connector_ink`（同步 `<marker>` 箭头）、`card_surface` 与 `chromatic_pool` 严格隔离，扩展 148 个 W3C CSS 命名色，采用红均值感知色距映射，彻底消除浅色卡片变白、文字染蓝、箭头与箭身异色及 `fill == stroke` 隐形描边。
+3. **无冲突 `terms.csv` 术语与单位规范化**：兼容标准/倒序表头、`terms.json` 与 `;`/`|` 多别名；单遍规范词保护替换避免 `PBS -> PBS buffer` 二次叠词，且 `panel_check` 放行经 `terms.csv` 显式授权的单位规范化（如 `10 ml -> 10 mL`、`37 C -> 37 °C`）。
+4. **确定性几何与渲染审计替代假视觉**：内置 `programmatic_svg_visual_audit` 确定性检测 `fill==stroke`、文字越界 `viewBox`、图标与标签纵向重叠及跨图字体/线宽/画幅一致性；`corpus-digest.md` 无损透传槽位、字号、线宽、圆角、色板与完整 `task.md`。
+5. **真可复用配置与契约全兼容**：自动落盘实际生效的 `color_remapping` 与 `asset_bindings`，支持平铺/嵌套/目录路径与无 `value` 路径契约及 `inherit-config` 增量继承。
 
-全部验证基于本地合成 SVG 与合成位图离线完成（0 失败、0 跳过）：
-- 覆盖 CSS `<style>` 剥离与零杂色泄漏、同目录素材与系列区分、`label_ancestor` 标签回退绑定与 `required_counts` 校验、Path B `compose_figures` 新图编排、Path C 缺失图自动识别与无 `review.sha256` 回填、`inherit-config` 增量复用、扁平/嵌套契约路径路由、色卡联审图及 6 项反作弊消融探针。
-- 限制说明：复杂滤镜或外部生图位图仍需结合 `/app/work/series_contact_sheet.png` 做人工目视复核。
+---
+
+## 三、好效果（本地验证与消融证据）
+
+> **客观验证边界声明**：以下结果均来自本地自动化单元/集成测试与对抗消融夹具实测，非线上隐藏测试集分数。
+
+- **单元测试与回归（`tests/test_*.py`）**：覆盖全量既有回归测试及新增 `test_v75_upgrades.py`（验证 `<symbol>` 原色/小圆角保护、分角色色板零坍塌与 `<marker>` 同步、`<image href="*.svg"/>` 自动内联与图标避让底部文字、端到端防丢字、`terms.csv` 倒序/多别名/防叠词与单位规范化放行、figure-first `required_counts`、可复用配置实填与目录路径契约），全部通过。
+- **对抗消融（`benchmarks/run_ablation.py`）**：全项守卫拦截通过，零 `__pycache__`、零 CRLF、`preflight_skill.py --smoke-help` 0 报错通过。
+- **已知局限**：若运行容器既未安装 `rsvg-convert`/`resvg` 也未安装 `cairosvg`/`pymupdf`，PNG 预览步骤将降级告警但仍完整交付可编辑 SVG 与全部配置文件。

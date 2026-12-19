@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Scientific Figure Series Asset & Style Unification Engine (v7.1.0) for G01.
+"""Scientific Figure Series Asset & Style Unification Engine (v4.1.1) for G01.
 
-Lightweight 2-script championship architecture built on the proven v4.1.1 core:
+Lightweight 2-script championship architecture built on the proven v2.1.0 core:
   - Path A (Restyle SVG): strips/inlines legacy CSS <style> (scoped selectors, :root var(),
-    rgba/hsl/all 148 CSS named colors, exact alpha*opacity), locks palette/font/stroke/corner-radius
-    with neutral-safe text/connector handling, symbol-internal stroke preservation, marker alignment,
-    cluster-bounded untagged typography, disambiguates same-dir assets vs series, binds shared
-    <symbol>/<use> assets (flat placeholders + prefixed IDs + numbered labels + card-vs-placeholder
-    non-overlapping icon placement + required_counts), applies single-pass idempotent terms.csv
-    (incl. authorized unit normalization), renders PNG previews via rsvg-convert/resvg/cairosvg/pymupdf.
+    rgba/hsl/named colors), locks palette/font/stroke/corner-radius, disambiguates same-dir
+    assets vs series, binds shared <symbol>/<use> assets (incl. <g> with labels & object-label
+    fallback + required_counts checks), applies idempotent terms.csv, renders PNG previews.
   - Path B (Compose New SVG): builds editable vector figures (row/column/grid, locked assets,
     arrows, labels, rounded cards) directly from locked style_config + asset_mapping.
   - Path C (Missing Figure Auto-Detect & Backfill): detects missing contract-required figures,
@@ -58,14 +55,15 @@ from core_guardrails import (
     write_text_lf,
 )
 
-ENGINE_VERSION = "7.1.0"
+import series_v75_helpers as sh
+
+ENGINE_VERSION = "7.5.0"
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
 ET.register_namespace("", SVG_NS)
 ET.register_namespace("xlink", XLINK_NS)
 
 HEX_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-URL_REF_RE = re.compile(r"""url\(\s*['"]?#([^)'"]+)['"]?\s*\)""")
 RGB_RE = re.compile(
     r"rgba?\(\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)",
     re.I,
@@ -77,44 +75,27 @@ HSL_RE = re.compile(
 VAR_RE = re.compile(r"var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^)]+))?\)")
 
 CSS_NAMED_COLORS = {
-    "aliceblue": "#f0f8ff", "antiquewhite": "#faebd7", "aqua": "#00ffff", "aquamarine": "#7fffd4",
-    "azure": "#f0ffff", "beige": "#f5f5dc", "bisque": "#ffe4c4", "black": "#000000",
-    "blanchedalmond": "#ffebcd", "blue": "#0000ff", "blueviolet": "#8a2be2", "brown": "#a52a2a",
-    "burlywood": "#deb887", "cadetblue": "#5f9ea0", "chartreuse": "#7fff00", "chocolate": "#d2691e",
-    "coral": "#ff7f50", "cornflowerblue": "#6495ed", "cornsilk": "#fff8dc", "crimson": "#dc143c",
-    "cyan": "#00ffff", "darkblue": "#00008b", "darkcyan": "#008b8b", "darkgoldenrod": "#b8860b",
-    "darkgray": "#a9a9a9", "darkgreen": "#006400", "darkgrey": "#a9a9a9", "darkkhaki": "#bdb76b",
-    "darkmagenta": "#8b008b", "darkolivegreen": "#556b2f", "darkorange": "#ff8c00", "darkorchid": "#9932cc",
-    "darkred": "#8b0000", "darksalmon": "#e9967a", "darkseagreen": "#8fbc8f", "darkslateblue": "#483d8b",
-    "darkslategray": "#2f4f4f", "darkslategrey": "#2f4f4f", "darkturquoise": "#00ced1", "darkviolet": "#9400d3",
-    "deeppink": "#ff1493", "deepskyblue": "#00bfff", "dimgray": "#696969", "dimgrey": "#696969",
-    "dodgerblue": "#1e90ff", "firebrick": "#b22222", "floralwhite": "#fffaf0", "forestgreen": "#228b22",
-    "fuchsia": "#ff00ff", "gainsboro": "#dcdcdc", "ghostwhite": "#f8f8ff", "gold": "#ffd700",
-    "goldenrod": "#daa520", "gray": "#808080", "green": "#008000", "greenyellow": "#adff2f",
-    "grey": "#808080", "honeydew": "#f0fff0", "hotpink": "#ff69b4", "indianred": "#cd5c5c",
-    "indigo": "#4b0082", "ivory": "#fffff0", "khaki": "#f0e68c", "lavender": "#e6e6fa",
-    "lavenderblush": "#fff0f5", "lawngreen": "#7cfc00", "lemonchiffon": "#fffacd", "lightblue": "#add8e6",
-    "lightcoral": "#f08080", "lightcyan": "#e0ffff", "lightgoldenrodyellow": "#fafad2", "lightgray": "#d3d3d3",
-    "lightgreen": "#90ee90", "lightgrey": "#d3d3d3", "lightpink": "#ffb6c1", "lightsalmon": "#ffa07a",
-    "lightseagreen": "#20b2aa", "lightskyblue": "#87cefa", "lightslategray": "#778899", "lightslategrey": "#778899",
-    "lightsteelblue": "#b0c4de", "lightyellow": "#ffffe0", "lime": "#00ff00", "limegreen": "#32cd32",
-    "linen": "#faf0e6", "magenta": "#ff00ff", "maroon": "#800000", "mediumaquamarine": "#66cdaa",
-    "mediumblue": "#0000cd", "mediumorchid": "#ba55d3", "mediumpurple": "#9370db", "mediumseagreen": "#3cb371",
-    "mediumslateblue": "#7b68ee", "mediumspringgreen": "#00fa9a", "mediumturquoise": "#48d1cc", "mediumvioletred": "#c71585",
-    "midnightblue": "#191970", "mintcream": "#f5fffa", "mistyrose": "#ffe4e1", "moccasin": "#ffe4b5",
-    "navajowhite": "#ffdead", "navy": "#000080", "oldlace": "#fdf5e6", "olive": "#808000",
-    "olivedrab": "#6b8e23", "orange": "#ffa500", "orangered": "#ff4500", "orchid": "#da70d6",
-    "palegoldenrod": "#eee8aa", "palegreen": "#98fb98", "paleturquoise": "#afeeee", "palevioletred": "#db7093",
-    "papayawhip": "#ffefd5", "peachpuff": "#ffdab9", "peru": "#cd853f", "pink": "#ffc0cb",
-    "plum": "#dda0dd", "powderblue": "#b0e0e6", "purple": "#800080", "rebeccapurple": "#663399",
-    "red": "#ff0000", "rosybrown": "#bc8f8f", "royalblue": "#4169e1", "saddlebrown": "#8b4513",
-    "salmon": "#fa8072", "sandybrown": "#f4a460", "seagreen": "#2e8b57", "seashell": "#fff5ee",
-    "sienna": "#a0522d", "silver": "#c0c0c0", "skyblue": "#87ceeb", "slateblue": "#6a5acd",
-    "slategray": "#708090", "slategrey": "#708090", "snow": "#fffafa", "springgreen": "#00ff7f",
-    "steelblue": "#4682b4", "tan": "#d2b48c", "teal": "#008080", "thistle": "#d8bfd8",
-    "tomato": "#ff6347", "turquoise": "#40e0d0", "violet": "#ee82ee", "wheat": "#f5deb3",
-    "white": "#ffffff", "whitesmoke": "#f5f5f5", "yellow": "#ffff00", "yellowgreen": "#9acd32",
+    "black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000",
+    "blue": "#0000ff", "yellow": "#ffff00", "cyan": "#00ffff", "aqua": "#00ffff",
+    "magenta": "#ff00ff", "fuchsia": "#ff00ff", "orange": "#ffa500", "purple": "#800080",
+    "gray": "#808080", "grey": "#808080", "lightgray": "#d3d3d3", "lightgrey": "#d3d3d3",
+    "darkgray": "#a9a9a9", "darkgrey": "#a9a9a9", "dimgray": "#696969", "dimgrey": "#696969",
+    "silver": "#c0c0c0", "whitesmoke": "#f5f5f5", "gainsboro": "#dcdcdc",
+    "navy": "#000080", "teal": "#008080", "maroon": "#800000", "olive": "#808000",
+    "brown": "#a52a2a", "pink": "#ffc0cb", "gold": "#ffd700", "coral": "#ff7f50",
+    "tomato": "#ff6347", "crimson": "#dc143c", "firebrick": "#b22222", "darkred": "#8b0000",
+    "steelblue": "#4682b4", "cornflowerblue": "#6495ed", "royalblue": "#4169e1",
+    "skyblue": "#87ceeb", "dodgerblue": "#1e90ff", "deepskyblue": "#00bfff",
+    "darkblue": "#00008b", "midnightblue": "#191970", "cadetblue": "#5f9ea0",
+    "forestgreen": "#228b22", "seagreen": "#2e8b57", "mediumseagreen": "#3cb371",
+    "darkgreen": "#006400", "limegreen": "#32cd32", "yellowgreen": "#9acd32",
+    "slategray": "#708090", "slategrey": "#708090", "lightslategray": "#778899",
+    "darkslategray": "#2f4f4f", "indigo": "#4b0082", "violet": "#ee82ee",
+    "darkorange": "#ff8c00", "goldenrod": "#daa520", "chocolate": "#d2691e",
+    "sienna": "#a0522d", "peru": "#cd853f", "tan": "#d2b48c", "khaki": "#f0e68c",
+    "beige": "#f5f5dc", "ivory": "#fffff0", "aliceblue": "#f0f8ff", "lavender": "#e6e6fa",
 }
+CSS_NAMED_COLORS.update(sh.EXTRA_CSS_NAMED_COLORS)
 NON_COLOR_KEYWORDS = {"none", "transparent", "currentcolor", "inherit", "initial", "unset"}
 RASTER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 FIG_EXTS = {".svg"} | RASTER_EXTS
@@ -293,18 +274,17 @@ def _extract_palette_swatches(style: dict[str, Any]) -> list[tuple[str, str]]:
             seen.add(hx)
             swatches.append((label, hx))
 
-    for pal_key in ("palette", "colors"):
-        pal = style.get(pal_key)
-        if isinstance(pal, dict):
-            for k, v in pal.items():
-                if isinstance(v, str):
-                    _add(str(k), v)
-                elif isinstance(v, list):
-                    for idx, item in enumerate(v, 1):
-                        _add(f"{k}{idx}", item)
-        elif isinstance(pal, list):
-            for idx, item in enumerate(pal, 1):
-                _add(f"c{idx}", item)
+    pal = style.get("palette")
+    if isinstance(pal, dict):
+        for k, v in pal.items():
+            if isinstance(v, str):
+                _add(str(k), v)
+            elif isinstance(v, list):
+                for idx, item in enumerate(v, 1):
+                    _add(f"{k}{idx}", item)
+    elif isinstance(pal, list):
+        for idx, item in enumerate(pal, 1):
+            _add(f"c{idx}", item)
     for k in (
         "primary_color", "primary", "secondary_color", "secondary", "accent_color", "accent",
         "tertiary", "highlight", "text_color", "connector_color", "arrow_color", "background",
@@ -323,11 +303,11 @@ def _extract_palette_swatches(style: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _style_value(style: dict[str, Any], *keys: str, default: Any = None) -> Any:
-    """Look up flat or nested (palette/colors/typography/font/geometry/stroke/text/layout/canvas) style config keys."""
+    """Look up flat or nested (palette/typography/geometry/canvas) style config keys."""
     for k in keys:
         if k in style and style[k] is not None and style[k] != "":
             return style[k]
-    for sec in ("palette", "colors", "typography", "font", "fonts", "geometry", "stroke", "strokes", "lines", "text", "layout", "canvas", "role_colors"):
+    for sec in ("palette", "typography", "geometry", "canvas", "role_colors"):
         sub = style.get(sec)
         if isinstance(sub, dict):
             for k in keys:
@@ -563,22 +543,13 @@ def _inline_and_strip_styles(root: ET.Element) -> dict[str, str]:
     return css_vars
 
 
-def _is_connector_el(el: ET.Element) -> bool:
-    if el.get("marker-end") or el.get("marker-start"):
-        return True
-    ident = ((el.get("id") or "") + " " + (el.get("class") or "")).lower()
-    return any(tok in ident for tok in ("arrow", "edge", "connector", "link"))
-
-
-def _svg_element_bbox(el: ET.Element, include_text: bool = False, exclude_connectors: bool = False) -> list[float] | None:
+def _svg_element_bbox(el: ET.Element, include_text: bool = False) -> list[float] | None:
     """Estimate [x, y, w, h] for an SVG shape or composite <g> from child geometry."""
     xs: list[float] = []
     ys: list[float] = []
 
     def _collect(node: ET.Element) -> None:
         t = node.tag.split("}")[-1]
-        if exclude_connectors and t in ("line", "path", "polyline") and _is_connector_el(node):
-            return
         if t in ("rect", "image", "use"):
             x, y = _parse_num(node.get("x")), _parse_num(node.get("y"))
             w, h = _parse_num(node.get("width")), _parse_num(node.get("height"))
@@ -693,11 +664,7 @@ def _parse_assets_manifest(
         if isinstance(entry, str):
             file_raw = entry
         elif isinstance(entry, dict):
-            file_raw = str(
-                entry.get("file") or entry.get("path") or entry.get("source_path")
-                or entry.get("svg") or entry.get("asset") or entry.get("href")
-                or entry.get("src") or entry.get("filename") or entry.get("icon") or ""
-            )
+            file_raw = str(entry.get("file") or entry.get("path") or entry.get("source_path") or entry.get("svg") or entry.get("asset") or "")
             for lk in ("label", "display_label", "name", "title"):
                 if isinstance(entry.get(lk), str) and entry[lk].strip():
                     labels.append(entry[lk].strip())
@@ -731,42 +698,37 @@ def _parse_assets_manifest(
                 aid = str(item.get("id") or item.get("asset_id") or item.get("name") or item.get("object") or f"asset_{idx}")
                 _register(aid, item)
     elif isinstance(assets_raw, dict):
-        container_keys = ("assets", "assets_map", "objects", "icons", "symbols", "mapping", "mappings", "items", "asset_files", "object_to_asset")
-        for ck in container_keys:
-            sub = assets_raw.get(ck)
-            if isinstance(sub, dict):
-                for k, v in sub.items():
-                    if k not in assets:
-                        _register(k, v)
-            elif isinstance(sub, list):
-                for idx, item in enumerate(sub, 1):
+        for wrap_k in ("assets", "objects", "icons", "symbols", "mapping"):
+            sub_val = assets_raw.get(wrap_k)
+            if isinstance(sub_val, dict):
+                for k, v in sub_val.items():
+                    _register(k, v)
+            elif isinstance(sub_val, list):
+                for idx, item in enumerate(sub_val, 1):
                     if isinstance(item, dict):
                         aid = str(item.get("id") or item.get("asset_id") or item.get("name") or item.get("object") or f"asset_{idx}")
-                        if aid not in assets:
-                            _register(aid, item)
-        for sk_container in ("stage_to_asset", "stage_assets"):
-            if isinstance(assets_raw.get(sk_container), dict):
-                for sk, sv in assets_raw[sk_container].items():
-                    if isinstance(sv, str):
-                        stage_to_asset[str(sk)] = sv
-                    elif isinstance(sv, dict) and sv.get("asset_id"):
-                        stage_to_asset[str(sk)] = str(sv["asset_id"])
-                        if sv.get("display_label") and str(sv["asset_id"]) in assets:
-                            assets[str(sv["asset_id"])]["labels"].append(str(sv["display_label"]))
+                        _register(aid, item)
+        if isinstance(assets_raw.get("stage_to_asset"), dict):
+            for sk, sv in assets_raw["stage_to_asset"].items():
+                if isinstance(sv, str):
+                    stage_to_asset[str(sk)] = sv
+                elif isinstance(sv, dict) and sv.get("asset_id"):
+                    stage_to_asset[str(sk)] = str(sv["asset_id"])
+                    if sv.get("display_label") and str(sv["asset_id"]) in assets:
+                        assets[str(sv["asset_id"])]["labels"].append(str(sv["display_label"]))
         if isinstance(assets_raw.get("required_counts"), dict):
             for rk, rv in assets_raw["required_counts"].items():
                 required_counts[str(rk)] = rv
-        # Flat dict entries (excluding metadata & container keys)
-        meta_keys = set(container_keys) | {
-            "stage_to_asset", "stage_assets", "required_counts", "case_id", "engine_version",
-            "schema", "version", "notes", "panels", "output_sha256", "contact_sheet", "asset_bindings",
-        }
+        # Flat dict entries (excluding metadata keys)
+        meta_keys = {"assets", "objects", "icons", "symbols", "mapping", "stage_to_asset", "required_counts", "case_id", "engine_version", "schema", "version", "notes", "panels", "output_sha256", "contact_sheet", "asset_bindings"}
+        if isinstance(assets_raw.get("assets_map"), dict) and not assets:
+            for k, v in assets_raw["assets_map"].items():
+                _register(k, v)
         for k, v in assets_raw.items():
-            if k in meta_keys:
+            if k in meta_keys or k == "assets_map":
                 continue
-            if isinstance(v, str) or (isinstance(v, dict) and any(f in v for f in ("file", "path", "source_path", "svg", "asset", "href", "src", "filename", "icon", "required_counts"))):
-                if k not in assets:
-                    _register(k, v)
+            if isinstance(v, str) or (isinstance(v, dict) and any(f in v for f in ("file", "path", "source_path", "svg", "asset", "required_counts"))):
+                _register(k, v)
 
     # Link stage_to_asset aliases onto asset labels for label fallback
     for sk, aid in stage_to_asset.items():
@@ -946,24 +908,6 @@ def _raster_series_consistency(paths: list[pathlib.Path]) -> dict[str, Any]:
     }
 
 
-def _is_literal_secret(line: str) -> bool:
-    """Return True only for literal hardcoded secrets, preserving api_key_env and ${ENV_VAR} references."""
-    s = line.strip()
-    if not s or s.startswith("#"):
-        return False
-    m = re.match(r"^([A-Za-z0-9_.-]+)\s*[:=]\s*(.+)$", s)
-    if not m:
-        return False
-    k, val = m.group(1).strip().lower(), m.group(2).strip().strip("\"'")
-    if k.endswith("_env") or k.endswith("_var") or k.endswith("_name"):
-        return False
-    if not any(tok in k for tok in ("api_key", "apikey", "token", "secret", "password", "passwd")):
-        return False
-    if not val or val.startswith(("$", "${", "<", "YOUR_", "REPLACE_")) or re.fullmatch(r"[A-Z][A-Z0-9_]{2,}", val):
-        return False
-    return len(val) >= 8
-
-
 def _probe_environment(input_dir: pathlib.Path) -> dict[str, Any]:
     res_yaml_path = None
     res_yaml_preview = ""
@@ -976,8 +920,11 @@ def _probe_environment(input_dir: pathlib.Path) -> dict[str, Any]:
         if cand.is_file():
             res_yaml_path = str(cand)
             txt = cand.read_text(encoding="utf-8", errors="replace")
-            safe_lines = [ln for ln in txt.splitlines() if not _is_literal_secret(ln)]
-            res_yaml_preview = "\n".join(safe_lines)[:1800]
+            safe_lines = [
+                ln for ln in txt.splitlines()
+                if not sh.is_literal_secret_line(ln)
+            ]
+            res_yaml_preview = "\n".join(safe_lines)[:2200]
             break
     pkgs = {m: importlib.util.find_spec(m) is not None for m in ("PIL", "cairosvg", "pymupdf", "fitz")}
     bins = {b: shutil.which(b) is not None for b in ("rsvg-convert", "resvg", "inkscape")}
@@ -1002,10 +949,16 @@ def _profile_svg(path: pathlib.Path) -> dict[str, Any]:
     fonts: set[str] = set()
     font_sizes: set[str] = set()
     stroke_widths: set[str] = set()
+    corner_radii: set[str] = set()
     slots: list[dict[str, Any]] = []
     texts: list[str] = []
     has_markers = False
     use_symbols: list[str] = []
+    sym_nodes: set[ET.Element] = set()
+    for el in work_root.iter():
+        if el.tag.split("}")[-1] == "symbol":
+            for desc in el.iter():
+                sym_nodes.add(desc)
     for el in work_root.iter():
         tag = el.tag.split("}")[-1]
         if tag in ("marker", "pattern", "mask"):
@@ -1014,12 +967,12 @@ def _profile_svg(path: pathlib.Path) -> dict[str, Any]:
             href = el.get("href") or el.get(f"{{{XLINK_NS}}}href") or ""
             if href.startswith("#"):
                 use_symbols.append(href[1:])
-        if tag == "text":
+        if tag == "text" and el not in sym_nodes:
             t = "".join(el.itertext()).strip()
             if t:
                 texts.append(t)
         el_id = el.get("id")
-        if el_id:
+        if el_id and el not in sym_nodes:
             if tag in ("rect", "image") and len(el) == 0 and el.get("width") and el.get("height"):
                 slots.append({"id": el_id, "tag": tag, "x": el.get("x", "0"), "y": el.get("y", "0"), "w": el.get("width"), "h": el.get("height")})
             elif tag in ("circle", "ellipse"):
@@ -1030,6 +983,10 @@ def _profile_svg(path: pathlib.Path) -> dict[str, Any]:
                 bb = _svg_element_bbox(el, include_text=False)
                 if bb and (any(k in el_id.lower() for k in ("icon", "asset", "slot", "glyph", "tube", "incub", "reader", "equip", "symbol", "node", "stage")) or any(ch.tag.split("}")[-1] == "text" for ch in el)):
                     slots.append({"id": el_id, "tag": "g", "allow_group_replace": True, "slot_box": bb})
+        if el in sym_nodes:
+            continue
+        if tag == "rect" and (el.get("rx") or el.get("ry")):
+            corner_radii.add(str(el.get("rx") or el.get("ry")).strip())
         for k, v in el.attrib.items():
             kl = k.split("}")[-1]
             if kl in ("fill", "stroke", "stop-color", "color"):
@@ -1061,127 +1018,23 @@ def _profile_svg(path: pathlib.Path) -> dict[str, Any]:
         "has_style_blocks": has_style_blocks,
         "colors": sorted(colors)[:36],
         "fonts": sorted(fonts)[:12],
-        "font_sizes": sorted(font_sizes)[:16],
+        "font_sizes": sorted(font_sizes)[:12],
         "stroke_widths": sorted(stroke_widths)[:12],
+        "corner_radii": sorted(corner_radii)[:12],
         "slots": slots[:24],
         "use_symbols": use_symbols,
         "text_count": len(texts),
-        "texts_sample": texts[:20],
+        "texts_sample": texts[:24],
         "has_markers_or_masks": has_markers,
     }
 
 
 def _extract_term_map(rows: list[dict[str, str]]) -> dict[str, str]:
-    """Parse terms.csv / glossary.csv handling reversed columns (canonical,aliases) and ;/| multi-aliases."""
-    out: dict[str, str] = {}
-    if not rows:
-        return out
-    headers = [h for h in rows[0].keys() if h and str(h).strip()]
-    if len(headers) < 2:
-        return out
-    src_keys = (
-        "old", "source", "variant", "variants", "from", "before", "raw", "nonstandard",
-        "original", "alias", "aliases", "deprecated", "synonym", "synonyms", "old_term",
-        "source_term", "term_from", "from_term", "input", "draft",
-    )
-    tgt_keys = (
-        "new", "target", "canonical", "canonical_term", "to", "after", "standard",
-        "preferred", "preferred_term", "replacement", "new_term", "target_term",
-        "term_to", "to_term", "output", "final", "unified",
-    )
-    sk_match = next((h for h in headers if h.strip().lower() in src_keys), None)
-    tk_match = next((h for h in headers if h.strip().lower() in tgt_keys and h != sk_match), None)
-    if sk_match and tk_match:
-        sk, tk = sk_match, tk_match
-    elif tk_match and not sk_match:
-        tk = tk_match
-        sk = next((h for h in headers if h != tk), None)
-    elif sk_match and not tk_match:
-        sk = sk_match
-        tk = next((h for h in headers if h != sk), None)
-    else:
-        sk, tk = headers[0], headers[1]
-    if not (sk and tk):
-        return out
-    split_comma = any(tok in sk.strip().lower() for tok in ("alias", "variant", "synonym"))
-    for r in rows:
-        raw_a = str(r.get(sk) or "").strip()
-        b = str(r.get(tk) or "").strip()
-        if not (raw_a and b):
-            continue
-        if ";" in raw_a or "|" in raw_a:
-            variants = [p.strip() for p in re.split(r"[;|]", raw_a) if p.strip()]
-        elif split_comma and "," in raw_a and not re.search(r"\d,\d", raw_a):
-            variants = [p.strip() for p in raw_a.split(",") if p.strip()]
-        else:
-            variants = [raw_a]
-        for a in variants:
-            if a and a != b:
-                out[a] = b
-    return out
-
-
-def _load_terms_from_dir(input_dir: pathlib.Path) -> dict[str, str]:
-    merged: dict[str, str] = {}
-    if not input_dir.is_dir():
-        return merged
-    for p in sorted(input_dir.rglob("*.csv")):
-        nl = p.name.lower()
-        if "term" in nl or "gloss" in nl:
-            try:
-                with p.open("r", encoding="utf-8-sig", newline="") as fh:
-                    merged.update(_extract_term_map(list(csv.DictReader(fh))))
-            except Exception:
-                continue
-    return merged
-
-
-def _term_boundary_pat(tok: str) -> str:
-    return (
-        (r"(?<![A-Za-z0-9_])" if tok[0].isascii() and tok[0].isalnum() else "")
-        + re.escape(tok)
-        + (r"(?![A-Za-z0-9_])" if tok[-1].isascii() and tok[-1].isalnum() else "")
-    )
+    return sh.extract_term_map_extended(rows)
 
 
 def _apply_terms_idempotent(text: str | None, terms: dict[str, str], changes: list[tuple[str, str]] | None = None) -> str | None:
-    """Single-pass longest-first term replacement that protects canonical targets from double-replacement."""
-    if not text or not terms:
-        return text
-    active = {str(k): str(v) for k, v in terms.items() if k and v is not None and str(k) != str(v)}
-    if not active:
-        return text
-    # Include both canonical targets (protected verbatim) and source keys, longest-first
-    tokens = sorted(set(active.keys()) | {v for v in active.values() if v}, key=len, reverse=True)
-    pat = "|".join(_term_boundary_pat(t) for t in tokens)
-
-    def _repl(m: re.Match[str]) -> str:
-        tok = m.group(0)
-        if tok in active:
-            dst = active[tok]
-            if changes is not None and tok != dst:
-                changes.append((tok, dst))
-            return dst
-        return tok
-
-    return re.sub(pat, _repl, text)
-
-
-def _find_remaining_source_terms(text: str, terms: dict[str, str]) -> list[str]:
-    """Detect unreplaced source terms without false positives on canonical targets that contain source substrings."""
-    if not text or not terms:
-        return []
-    active = {str(k): str(v) for k, v in terms.items() if k and v is not None and str(k) != str(v)}
-    if not active:
-        return []
-    tokens = sorted(set(active.keys()) | {v for v in active.values() if v}, key=len, reverse=True)
-    pat = "|".join(_term_boundary_pat(t) for t in tokens)
-    found: list[str] = []
-    for m in re.finditer(pat, text):
-        tok = m.group(0)
-        if tok in active and tok not in found:
-            found.append(tok)
-    return found
+    return sh.apply_terms_canonical_safe(text, terms, changes)
 
 
 def _normalize_style_config_input(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1202,7 +1055,7 @@ def cmd_inherit_config(args: argparse.Namespace) -> int:
     raw_style = read_json_strict(src_style_p)
     st_tokens = _normalize_style_config_input(raw_style)
     inherited_style = {
-        "schema": "series-style-config/v7.1",
+        "schema": "series-style-config/v4.1",
         "locked": True,
         "inherited_from": str(src_style_p.name),
         "style_tokens": st_tokens,
@@ -1220,7 +1073,7 @@ def cmd_inherit_config(args: argparse.Namespace) -> int:
             return 1
         raw_map = read_json_strict(src_map_p)
         inherited_mapping = {
-            "schema": "series-asset-mapping/v7.1",
+            "schema": "series-asset-mapping/v4.1",
             "locked": True,
             "inherited_from": str(src_map_p.name),
             "assets_map": raw_map.get("assets_map", raw_map.get("assets", raw_map)),
@@ -1297,12 +1150,15 @@ def cmd_init(args: argparse.Namespace) -> int:
                     assets_map_path = p
             except Exception:
                 pass
-        elif ext == ".csv" and ("term" in p.name.lower() or "gloss" in p.name.lower()):
+        elif ext == ".csv" and "term" in p.name.lower():
             with p.open("r", encoding="utf-8-sig", newline="") as fh:
-                terms_rows.extend(list(csv.DictReader(fh)))
+                terms_rows = list(csv.DictReader(fh))
 
     env_info = _probe_environment(input_dir)
-    term_map = _extract_term_map(terms_rows)
+    auto_rows, auto_tmap = sh.load_terms_from_input_dir(input_dir)
+    if not terms_rows and auto_rows:
+        terms_rows = auto_rows
+    term_map = {**auto_tmap, **_extract_term_map(terms_rows)}
     manifest = _parse_assets_manifest(assets_map_raw, input_dir, assets_map_path)
     contract_paths = _extract_contract_figure_paths(case_obj, output_dir)
 
@@ -1388,24 +1244,26 @@ def cmd_init(args: argparse.Namespace) -> int:
     digest += [
         "## 1. `case.json` 契约与目标路径",
         "```json",
-        json.dumps({"case_id": cid, "contract_figure_paths": contract_paths, "missing_required_figures": missing_required, "output_contract": case_obj.get("output_contract", {})}, ensure_ascii=False, indent=2)[:3500],
+        json.dumps({"case_id": cid, "contract_figure_paths": contract_paths, "missing_required_figures": missing_required, "output_contract": case_obj.get("output_contract", {})}, ensure_ascii=False, indent=2)[:5500],
         "```",
         "",
         "## 2. 风格、素材与术语配置",
         "```json",
-        json.dumps({"style": style_obj, "target_palette_hexes": sorted(target_palette), "assets_manifest": manifest["assets"], "required_counts": manifest["required_counts"], "term_map": term_map}, ensure_ascii=False, indent=2)[:6000],
+        json.dumps({"style": style_obj, "target_palette_hexes": sorted(target_palette), "assets_manifest": manifest["assets"], "required_counts": manifest["required_counts"], "term_map": term_map}, ensure_ascii=False, indent=2)[:5500],
         "```",
         "",
     ]
     if svgs:
-        digest.append("## 3. 各 SVG 面板画像与色板偏差")
+        digest.append("## 3. 各 SVG 面板画像、槽位与色板偏差（完整透传）")
         for srel in svgs[:16]:
             pr = svg_profiles.get(srel, {})
             role = "ASSET" if srel in detected_asset_svgs else "SERIES"
             off_c = off_palette_by_svg.get(srel, [])
+            slot_ids = [f"{s.get('id')}({s.get('tag')})" for s in (pr.get("slots") or [])[:12]]
             digest.append(
-                f"- [{role}] `{srel}`: viewBox=`{pr.get('viewBox')}` | style_tag=`{pr.get('has_style_blocks')}` | "
-                f"fonts=`{pr.get('fonts')}` | colors=`{pr.get('colors')[:12]}` | off_palette=`{off_c}` | texts={pr.get('texts_sample', [])[:8]}"
+                f"- [{role}] `{srel}`: viewBox=`{pr.get('viewBox')}` | style_tag=`{pr.get('has_style_blocks')}` | markers=`{pr.get('has_markers_or_masks')}` | "
+                f"fonts=`{pr.get('fonts')}` | font_sizes=`{pr.get('font_sizes')}` | strokes=`{pr.get('stroke_widths')}` | rx=`{pr.get('corner_radii')}` | "
+                f"colors=`{pr.get('colors')[:14]}` | off_palette=`{off_c}` | slots=`{slot_ids}` | texts={pr.get('texts_sample', [])[:18]}"
             )
         digest.append("")
     if rasters:
@@ -1416,7 +1274,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         digest.append("")
     task_p = input_dir / "task.md"
     if task_p.is_file():
-        digest += ["## 5. `task.md` 指令", task_p.read_text(encoding="utf-8", errors="replace")[:6000]]
+        digest += ["## 5. `task.md` 完整指令", task_p.read_text(encoding="utf-8", errors="replace")[:8000]]
     write_text_lf(work_dir / "corpus-digest.md", "\n".join(digest))
 
     starter: dict[str, Any] = {
@@ -1506,130 +1364,87 @@ def harmonize(
     colors: dict[str, str],
     terms: dict[str, str],
     changes_out: list[tuple[str, str]] | None = None,
+    applied_color_map_out: dict[str, str] | None = None,
 ) -> str:
-    """Strip/inline CSS <style>, lock palette/font/stroke/corner-radius safely, and apply idempotent term_replacements."""
+    """Strip/inline CSS <style>, protect <symbol> asset fidelity, apply role-separated palette/font/stroke/rx & canonical-safe terms."""
     ET.register_namespace("", SVG_NS)
     ET.register_namespace("xlink", XLINK_NS)
     root = ET.fromstring(raw)
     css_vars = _inline_and_strip_styles(root)
 
     palette_map = {_norm_color(k): v for k, v in colors.items() if k}
-    family = str(_style_value(style, "font_family", "font", "primary_font", default="DejaVu Sans, Arial, sans-serif"))
-    stroke_w = _style_value(style, "stroke_width", "node_stroke_width", "border_width", "line_width")
-    conn_w = _style_value(style, "connector_width", "arrow_stroke_width", "edge_width", "connector_stroke_width")
-    corner_r = _style_value(style, "corner_radius", "node_corner_radius", "border_radius", "rx")
-    bg_hex = _norm_color(str(_style_value(style, "background", "background_color", "canvas_bg", "canvas_background", default="") or ""))
-    text_hex = _norm_color(str(_style_value(style, "text_color", "text_primary", "ink", "foreground", default="") or ""))
-    conn_hex = _norm_color(str(_style_value(style, "connector_color", "arrow_color", "edge_color", "line_color", default="") or ""))
+    family = str(_style_value(style, "font_family", "font", "primary_font", "family", default="DejaVu Sans, Arial, sans-serif"))
+    stroke_w = _style_value(style, "stroke_width", "node_stroke_width")
+    conn_w = _style_value(style, "connector_width", "arrow_stroke_width")
+    corner_r = _style_value(style, "corner_radius", "node_corner_radius")
+    recolor_assets = bool(style.get("recolor_assets", False))
 
-    typo = style.get("typography") if isinstance(style.get("typography"), dict) else {}
-    font_sizes = (
-        style.get("font_sizes") if isinstance(style.get("font_sizes"), dict)
-        else typo.get("font_sizes") if isinstance(typo.get("font_sizes"), dict)
-        else typo.get("sizes") if isinstance(typo.get("sizes"), dict)
-        else {}
-    )
+    font_sizes = style.get("font_sizes") if isinstance(style.get("font_sizes"), dict) else {}
     title_fs = _style_value(style, "title_font_size", "title_size") or font_sizes.get("title")
-    label_fs = _style_value(style, "label_font_size", "node_title_size", "body_font_size") or font_sizes.get("label") or font_sizes.get("body")
-    caption_fs = _style_value(style, "caption_font_size", "subtitle_size") or font_sizes.get("caption") or font_sizes.get("subtitle")
+    label_fs = _style_value(style, "label_font_size", "node_title_size", "font_size") or font_sizes.get("label")
+    caption_fs = _style_value(style, "caption_font_size", "subtitle_size") or font_sizes.get("caption")
 
-    # Build strict locked palette set when style explicitly specifies a palette (>= 2 colors or explicit palette dict)
+    # Build role-separated locked palette so text, background, connectors/markers, cards, and chromatics NEVER collapse
     raw_pal_hexes = _extract_palette_hexes(style) | {
         _norm_color(v) for v in palette_map.values() if isinstance(v, str) and _norm_color(v).startswith("#")
     }
     strict_lock = bool(style.get("strict_palette_lock", True)) and (
-        isinstance(style.get("palette"), (dict, list)) or isinstance(style.get("colors"), (dict, list)) or len(raw_pal_hexes) >= 2
+        isinstance(style.get("palette"), (dict, list)) or len(raw_pal_hexes) >= 2
     )
     exempt = {_norm_color(c) for c in (style.get("exempt_colors") or style.get("svg_asset_exempt_colors") or []) if isinstance(c, str)}
+    roles = sh.build_role_palette(style, raw_pal_hexes, _norm_color, _style_value)
+    bg_hex = roles["background"]
+    text_hex = roles["text_ink"]
+    conn_hex = roles["connector_ink"]
+    card_surface = roles["card_surface"]
+    chromatic_pool = roles["chromatic_pool"]
     neutrals = {"#ffffff", "#000000"}
-    allowed_snap = sorted(c for c in raw_pal_hexes if re.fullmatch(r"#[0-9a-f]{6}", c))
 
-    def _is_neutral_gray(hx: str) -> bool:
-        rgb = _hex_to_rgb(hx)
-        return bool(rgb) and (max(rgb) - min(rgb) <= 14)
+    # Identify <symbol> descendants (protect supplied vector assets from color/rx/stroke mutilation!) and <marker> descendants
+    sym_nodes: set[ET.Element] = set()
+    marker_nodes: set[ET.Element] = set()
+    for el in root.iter():
+        tg = el.tag.split("}")[-1]
+        if tg == "symbol":
+            for d in el.iter():
+                sym_nodes.add(d)
+        elif tg == "marker":
+            for d in el.iter():
+                marker_nodes.add(d)
 
-    def _luma(hx: str) -> float:
-        rgb = _hex_to_rgb(hx)
-        return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) if rgb else 128.0
-
-    neutral_pal = [c for c in allowed_snap if _is_neutral_gray(c)]
-    dark_neutral_pal = [c for c in neutral_pal if _luma(c) < 125.0]
-
-    # Detect canvas viewBox origin & dimensions so bg rects stay crisp and non-zero origins work
+    # Detect canvas dimensions so corner_radius never rounds full-canvas background rects (including width="100%")
     vb = (root.get("viewBox") or "").replace(",", " ").split()
-    vb_x = float(vb[0]) if len(vb) == 4 else 0.0
-    vb_y = float(vb[1]) if len(vb) == 4 else 0.0
     canvas_w = float(vb[2]) if len(vb) == 4 else _parse_num(root.get("width"), 0.0)
     canvas_h = float(vb[3]) if len(vb) == 4 else _parse_num(root.get("height"), 0.0)
 
     def _is_bg_rect(el: ET.Element) -> bool:
         if el.tag.split("}")[-1] != "rect":
             return False
-        if (el.get("id") or "").lower() in ("bg", "background", "canvas", "canvas_bg", "series_canvas_bg"):
+        if (el.get("id") or "").lower() in ("bg", "background", "canvas", "canvas_bg"):
             return True
-        w_raw = str(el.get("width") or "").strip()
-        h_raw = str(el.get("height") or "").strip()
-        if w_raw == "100%" and h_raw == "100%":
+        ws, hs = str(el.get("width") or "").strip(), str(el.get("height") or "").strip()
+        if ws == "100%" and hs == "100%":
             return True
         if canvas_w > 0 and canvas_h > 0:
-            rw = canvas_w if w_raw == "100%" else _parse_num(w_raw)
-            rh = canvas_h if h_raw == "100%" else _parse_num(h_raw)
+            rw = canvas_w if ws == "100%" else _parse_num(ws)
+            rh = canvas_h if hs == "100%" else _parse_num(hs)
             if rw >= 0.92 * canvas_w and rh >= 0.92 * canvas_h:
                 return True
         return False
 
-    # Track <symbol> and <marker> subtrees so icon lineweights stay crisp and arrowheads align with connectors
-    symbol_els: set[ET.Element] = set()
-    marker_els: set[ET.Element] = set()
-    for el in root.iter():
-        t = el.tag.split("}")[-1]
-        if t == "symbol":
-            symbol_els.update(el.iter())
-        elif t == "marker":
-            marker_els.update(el.iter())
+    def _is_connector(el: ET.Element) -> bool:
+        if el in marker_nodes:
+            return True
+        if el.get("marker-end") or el.get("marker-start"):
+            return True
+        ident = ((el.get("id") or "") + " " + (el.get("class") or "")).lower()
+        return any(tok in ident for tok in ("arrow", "edge", "connector", "link"))
 
-    # Insert canvas background rect at viewBox origin if style locks background and none exists
-    if bg_hex.startswith("#") and canvas_w > 0 and canvas_h > 0:
-        has_bg = any(_is_bg_rect(e) for e in root.iter() if e not in symbol_els and e not in marker_els)
-        if not has_bg:
-            ns_pref = root.tag[:-3] if root.tag.endswith("svg") else ""
-            bg_rect = ET.Element(
-                ns_pref + "rect",
-                {
-                    "id": "series_canvas_bg",
-                    "x": f"{vb_x:g}",
-                    "y": f"{vb_y:g}",
-                    "width": f"{canvas_w:g}",
-                    "height": f"{canvas_h:g}",
-                    "fill": bg_hex,
-                },
-            )
-            insert_idx = 0
-            for idx_c, ch in enumerate(list(root)):
-                if ch.tag.split("}")[-1] in ("defs", "title", "desc", "metadata"):
-                    insert_idx = idx_c + 1
-                else:
-                    break
-            root.insert(insert_idx, bg_rect)
-
-    # Pre-scan untagged <text> sizes for safe cluster-bounded label font-size unification
-    untagged_text_sizes: list[float] = []
-    if label_fs is not None:
-        for el in root.iter():
-            if el in symbol_els or el in marker_els or el.tag.split("}")[-1] != "text":
-                continue
-            cls_id = ((el.get("class") or "") + " " + (el.get("id") or "")).lower()
-            if any(tok in cls_id for tok in ("title", "heading", "caption", "subtitle", "footnote", "label", "tick", "axis", "sub", "sup")):
-                continue
-            fs_raw = el.get("font-size")
-            if not fs_raw and el.get("style"):
-                fs_raw = dict(_parse_style_decls(el.get("style") or "")).get("font-size")
-            if fs_raw:
-                fv = _parse_num(fs_raw, 0.0)
-                if fv > 0:
-                    untagged_text_sizes.append(fv)
-    untagged_med = sorted(untagged_text_sizes)[len(untagged_text_sizes) // 2] if len(untagged_text_sizes) >= 2 else 0.0
-    target_lbl_num = _parse_num(str(label_fs), 0.0) if label_fs is not None else 0.0
+    def _record_color(src_c: str, dst_c: str) -> str:
+        nd = _norm_color(dst_c)
+        if applied_color_map_out is not None and src_c.startswith("#") and nd.startswith("#") and src_c != nd:
+            applied_color_map_out.setdefault(src_c, dst_c)
+        return dst_c
 
     def _map_color(val: str, key: str, el: ET.Element) -> str:
         raw_s = _resolve_css_vars(val.strip(), css_vars)
@@ -1640,36 +1455,38 @@ def harmonize(
         if nc == "none":
             return "none"
         if nc in palette_map:
-            return palette_map[nc]
-        if el in marker_els and conn_hex.startswith("#") and key in ("fill", "stroke"):
-            return conn_hex
+            return _record_color(nc, palette_map[nc])
         if not strict_lock or not nc.startswith("#"):
-            # Still normalize rgb()/rgba()/hsl() into canonical hex when not mapped explicitly
             return nc if (low.startswith(("rgb", "hsl")) and nc.startswith("#")) else raw_s
         if nc in raw_pal_hexes or nc in neutrals or nc in exempt:
             return nc
         tag = el.tag.split("}")[-1]
-        if key == "fill" and _is_bg_rect(el) and bg_hex.startswith("#"):
-            return bg_hex
+        if key == "fill" and _is_bg_rect(el):
+            return _record_color(nc, bg_hex)
         if tag in ("text", "tspan", "textPath") and key == "fill":
-            if text_hex.startswith("#"):
-                return text_hex
-            if _is_neutral_gray(nc):
-                if _luma(nc) < 150.0:
-                    return _nearest_palette_hex(nc, dark_neutral_pal) if dark_neutral_pal else "#000000"
-                if _luma(nc) >= 215.0:
-                    return "#ffffff"
-                return _nearest_palette_hex(nc, neutral_pal) if neutral_pal else nc
-        if _is_connector_el(el) and key == "stroke":
-            if conn_hex.startswith("#"):
-                return conn_hex
-            if _is_neutral_gray(nc):
-                return _nearest_palette_hex(nc, neutral_pal) if neutral_pal else nc
-        if key == "stroke" and tag in ("line", "polyline", "path") and _is_neutral_gray(nc) and not neutral_pal:
-            fill_eff = _norm_color(el.get("fill") or "", css_vars)
-            if tag == "line" or fill_eff in ("", "none", "transparent"):
-                return nc
-        return _nearest_palette_hex(nc, allowed_snap) if allowed_snap else nc
+            return _record_color(nc, text_hex)
+        if _is_connector(el):
+            return _record_color(nc, conn_hex)
+        luma, sat = sh.color_luma_sat(nc)
+        # Neutral grays converge cleanly by luminance (never turning blue/orange!)
+        if sat < 0.14:
+            if luma > 210:
+                return _record_color(nc, card_surface if (key == "fill" and not _is_bg_rect(el)) else bg_hex)
+            if luma < 75:
+                return _record_color(nc, text_hex)
+            return _record_color(nc, conn_hex)
+        # Very pale pastel fills on non-bg cards map to harmonized card surface rather than vanishing into white bg
+        if key == "fill" and luma > 218 and sat < 0.35 and not _is_bg_rect(el):
+            return _record_color(nc, card_surface)
+        dst = sh.nearest_hex_perceptual(nc, chromatic_pool) if chromatic_pool else nc
+        return _record_color(nc, dst)
+
+    def _apply_alpha(attrs: dict[str, str], prop: str, raw_val: str) -> None:
+        alp = _parse_alpha_opt(raw_val, css_vars)
+        if alp is not None and 0.0 < alp < 1.0:
+            op_k = f"{prop}-opacity"
+            prev = _parse_num(attrs.get(op_k), 1.0) if op_k in attrs else 1.0
+            attrs[op_k] = f"{max(0.0, min(1.0, prev * alp)):.3g}"
 
     def token(key: str, val: str, el: ET.Element) -> str:
         if key == "font-family":
@@ -1677,146 +1494,108 @@ def harmonize(
         if key in {"fill", "stroke", "stop-color", "color"}:
             return _map_color(val, key, el)
         if key == "stroke-width" and val.strip() not in ("0", "0px", "none"):
-            if el in symbol_els or el in marker_els:
-                return val
-            if _parse_num(val, 1.0) <= 0.85 and not _is_connector_el(el):
-                return val
-            if _is_connector_el(el) and conn_w is not None:
+            cur_sw = _parse_num(val, 1.5)
+            if cur_sw <= 0.85:
+                return val  # Protect fine hairlines/gridlines
+            if _is_connector(el) and conn_w is not None:
                 return str(conn_w)
             if stroke_w is not None:
                 return str(stroke_w)
         return val
 
-    def _effective_opacity(existing: str | None, alpha: float) -> str:
-        base = _parse_num(existing, 1.0) if existing is not None and str(existing).strip() != "" else 1.0
-        eff = max(0.0, min(1.0, base * alpha))
-        return f"{eff:.3g}"
-
-    def _is_filled_card_rect(el: ET.Element) -> bool:
-        if _is_bg_rect(el) or el in symbol_els or el in marker_els:
-            return False
-        decls_map = dict(_parse_style_decls(el.get("style") or ""))
-        fill_raw = decls_map.get("fill", el.get("fill") or "")
-        stroke_raw = decls_map.get("stroke", el.get("stroke") or "")
-        fill_norm = _norm_color(fill_raw, css_vars)
-        stroke_norm = _norm_color(stroke_raw, css_vars)
-        if fill_norm in ("", "none", "transparent"):
-            return False
-        w = _parse_num(el.get("width"), 0.0)
-        h = _parse_num(el.get("height"), 0.0)
-        if w < 48.0 or h < 24.0:
-            return False
-        aspect = w / max(1.0, h)
-        if aspect < 0.25 or aspect > 6.5:
-            return False
-        ident = ((el.get("id") or "") + " " + (el.get("class") or "")).lower()
-        if any(tok in ident for tok in ("card", "node", "box", "stage", "step", "panel", "badge", "module")):
-            return True
-        return bool(stroke_norm and stroke_norm not in ("none", "transparent"))
-
     for el in root.iter():
         tag = el.tag.split("}")[-1]
-        if el in marker_els and conn_hex.startswith("#") and tag in ("path", "polygon", "polyline", "circle", "rect"):
-            cur_fill = _norm_color(el.get("fill") or "", css_vars)
-            if cur_fill != "none":
-                el.set("fill", conn_hex)
-        if tag in ("text", "tspan", "textPath"):
+        in_sym = el in sym_nodes
+        if tag in ("text", "tspan", "textPath") and not in_sym:
+            # Handle split-<tspan> terms cleanly when child tspans split a single glossary phrase
+            if tag == "text" and terms and len(el) > 0 and all(ch.tag.split("}")[-1] == "tspan" for ch in el):
+                joined = "".join(el.itertext())
+                replaced = _apply_terms_idempotent(joined, terms, None)
+                per_node_check = "".join(
+                    (_apply_terms_idempotent(el.text, terms, None) or "")
+                    + "".join((_apply_terms_idempotent(ch.text, terms, None) or "") + (_apply_terms_idempotent(ch.tail, terms, None) or "") for ch in el)
+                )
+                if replaced != per_node_check and replaced != joined:
+                    # Only collapse when a term truly bridged across adjacent tspans without sub/superscript styling
+                    if not any(ch.get("dy") or ch.get("baseline-shift") for ch in el):
+                        _apply_terms_idempotent(joined, terms, changes_out)
+                        for ch in list(el):
+                            el.remove(ch)
+                        el.text = replaced
             el.text = _apply_terms_idempotent(el.text, terms, changes_out)
             for child in el:
                 child.tail = _apply_terms_idempotent(child.tail, terms, changes_out)
-            if tag == "text" and el not in symbol_els:
+            if tag == "text":
                 el.set("font-family", family)
-                cls_id = ((el.get("class") or "") + " " + (el.get("id") or "")).lower()
-                if any(tok in cls_id for tok in ("title", "heading")) and title_fs is not None:
+                cls = (el.get("class") or "").lower()
+                if "title" in cls and title_fs is not None:
                     el.set("font-size", str(title_fs))
-                elif any(tok in cls_id for tok in ("caption", "subtitle", "footnote")) and caption_fs is not None:
+                elif "caption" in cls and caption_fs is not None:
                     el.set("font-size", str(caption_fs))
-                elif "label" in cls_id and label_fs is not None:
+                elif "label" in cls and label_fs is not None:
                     el.set("font-size", str(label_fs))
-                elif label_fs is not None and untagged_med > 0 and target_lbl_num > 0 and not any(tok in cls_id for tok in ("tick", "axis", "sub", "sup")):
-                    fs_raw = el.get("font-size")
-                    if fs_raw:
-                        fv = _parse_num(fs_raw, 0.0)
-                        if (0.85 * untagged_med <= fv <= 1.18 * untagged_med) and (abs(fv - target_lbl_num) / max(1.0, target_lbl_num) <= 0.35):
-                            el.set("font-size", str(label_fs))
-        if tag == "rect" and corner_r is not None and not _is_bg_rect(el) and el not in symbol_els and el not in marker_els:
-            has_r = (el.get("rx") is not None or el.get("ry") is not None) and (
-                _parse_num(el.get("rx"), 0.0) > 0 or _parse_num(el.get("ry"), 0.0) > 0
-            )
-            if has_r or _is_filled_card_rect(el):
-                el.set("rx", str(corner_r))
-                el.set("ry", str(corner_r))
-        # Apply implicit stroke-width for stroked shapes/connectors lacking explicit stroke-width
-        if el not in symbol_els and el not in marker_els and not _is_bg_rect(el):
-            if tag in ("rect", "circle", "ellipse", "polygon", "line", "polyline", "path"):
-                decls_cur = dict(_parse_style_decls(el.get("style") or ""))
-                s_val = decls_cur.get("stroke", el.get("stroke") or "")
-                sw_val = decls_cur.get("stroke-width", el.get("stroke-width") or "")
-                s_norm = _norm_color(s_val, css_vars)
-                if s_norm and s_norm not in ("none", "transparent") and not sw_val:
-                    if _is_connector_el(el) and conn_w is not None:
-                        el.set("stroke-width", str(conn_w))
-                    elif tag in ("rect", "circle", "ellipse", "polygon") and stroke_w is not None:
-                        el.set("stroke-width", str(stroke_w))
-        updated_ops: set[str] = set()
+        if in_sym and not recolor_assets:
+            # Preserve supplied <symbol> icon fidelity (multi-shade fill/stroke, internal rx, internal stroke-width)
+            continue
+        if tag == "rect" and corner_r is not None and not _is_bg_rect(el) and not in_sym:
+            if el.get("rx") is not None or el.get("ry") is not None:
+                if _parse_num(el.get("rx"), 0.0) > 0 or _parse_num(el.get("ry"), 0.0) > 0:
+                    el.set("rx", str(corner_r))
+                    el.set("ry", str(corner_r))
         for key, val in list(el.attrib.items()):
             kl = key.split("}")[-1]
-            if kl in updated_ops:
-                continue
             if kl == "style":
                 decls = _parse_style_decls(val)
-                decls_map = dict(decls)
                 new_decls: dict[str, str] = {}
-                style_updated_ops: set[str] = set()
                 for dk, dv in decls:
                     if dk in ("fill", "stroke"):
-                        alp = _parse_alpha_opt(dv, css_vars)
-                        if alp is not None and 0.0 < alp < 1.0:
-                            op_k = f"{dk}-opacity"
-                            new_decls[op_k] = _effective_opacity(decls_map.get(op_k), alp)
-                            style_updated_ops.add(op_k)
-                    if dk not in style_updated_ops:
-                        new_decls[dk] = token(dk, dv, el)
+                        _apply_alpha(new_decls, dk, dv)
+                    new_decls[dk] = token(dk, dv, el)
+                # Prevent fill==stroke invisibility collision
+                if new_decls.get("fill", "").startswith("#") and new_decls.get("fill") == new_decls.get("stroke") and new_decls.get("stroke") != conn_hex:
+                    new_decls["stroke"] = conn_hex
                 el.set(key, _serialize_style_decls(new_decls))
             else:
                 if kl in ("fill", "stroke"):
-                    alp = _parse_alpha_opt(val, css_vars)
-                    if alp is not None and 0.0 < alp < 1.0:
-                        op_k = f"{kl}-opacity"
-                        el.set(op_k, _effective_opacity(el.get(op_k), alp))
-                        updated_ops.add(op_k)
+                    _apply_alpha(el.attrib, kl, val)
                 el.set(key, token(kl, val, el))
+        # Prevent fill==stroke invisibility collision on direct attributes (non-marker shapes)
+        if not in_sym and el not in marker_nodes and tag in ("rect", "circle", "ellipse", "polygon", "path"):
+            fl_a = _norm_color(el.get("fill") or "")
+            st_a = _norm_color(el.get("stroke") or "")
+            if fl_a.startswith("#") and st_a.startswith("#") and fl_a == st_a and st_a != conn_hex:
+                el.set("stroke", conn_hex)
     return ET.tostring(root, encoding="unicode")
 
 
 def render(svg: str, png: pathlib.Path) -> str:
-    """Marker- and symbol-aware SVG -> PNG renderer with graceful backend cascade."""
+    """Marker & symbol-aware SVG -> PNG renderer with graceful backend cascade."""
     if re.search(r'(?:href\s*=\s*["\x27](?!#|data:)|@import|url\(\s*["\x27]?(?:https?:|file:))', svg, re.I):
         raise ValueError("inline referenced assets first")
+    needs_full_svg = bool(re.search(r"<(?:symbol|use|marker|pattern|mask)\b", svg, re.I))
     png.parent.mkdir(parents=True, exist_ok=True)
-    has_markers = bool(re.search(r"<(?:marker|pattern|mask|symbol)\b", svg, re.I))
 
-    if has_markers:
-        for bin_name, build_cmd in (
-            ("rsvg-convert", lambda b, s, o: [b, "-z", "2", "-o", str(o), str(s)]),
-            ("resvg", lambda b, s, o: [b, "--zoom", "2", str(s), str(o)]),
+    if needs_full_svg:
+        for cli_name, cmd_fn in (
+            ("rsvg-convert", lambda b, src, dst: [b, "-z", "2", "-o", str(dst), str(src)]),
+            ("resvg", lambda b, src, dst: [b, "--zoom", "2", str(src), str(dst)]),
         ):
-            exe = shutil.which(bin_name)
-            if not exe:
-                continue
-            with tempfile.NamedTemporaryFile(suffix=".svg", delete=False) as tf:
-                tf.write(svg.encode("utf-8"))
-                tmp_svg = pathlib.Path(tf.name)
-            try:
-                p = subprocess.run(build_cmd(exe, tmp_svg, png), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-                if p.returncode == 0 and png.is_file() and png.stat().st_size > 0:
-                    return bin_name
-            finally:
-                tmp_svg.unlink(missing_ok=True)
+            exe = shutil.which(cli_name)
+            if exe:
+                with tempfile.NamedTemporaryFile(suffix=".svg", delete=False) as tf:
+                    tf.write(svg.encode("utf-8"))
+                    tmp_svg = pathlib.Path(tf.name)
+                try:
+                    p = subprocess.run(cmd_fn(exe, tmp_svg, png), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+                    if p.returncode == 0 and png.is_file() and png.stat().st_size > 0:
+                        return cli_name
+                finally:
+                    tmp_svg.unlink(missing_ok=True)
 
     try:
         with contextlib.redirect_stdout(sys.stderr):
             import cairosvg
+        png.parent.mkdir(parents=True, exist_ok=True)
         cairosvg.svg2png(bytestring=svg.encode("utf-8"), write_to=str(png), scale=2)
         return "cairosvg"
     except (ImportError, OSError):
@@ -1828,6 +1607,7 @@ def render(svg: str, png: pathlib.Path) -> str:
                 import pymupdf as pdf
             except ImportError:
                 import fitz as pdf
+        png.parent.mkdir(parents=True, exist_ok=True)
         with pdf.open(stream=svg.encode("utf-8"), filetype="svg") as doc:
             doc[0].get_pixmap(matrix=pdf.Matrix(2, 2), alpha=True).save(str(png))
         return "pymupdf"
@@ -1906,7 +1686,7 @@ def _register_asset_symbol(
         for k, v in list(e.attrib.items()):
             if k.endswith("href") and v.startswith("#"):
                 v = "#" + id_map.get(v[1:], v[1:])
-            v = URL_REF_RE.sub(lambda m: "url(#" + id_map.get(m[1], m[1]) + ")", v)
+            v = re.sub(r"url\(#([^)]+)\)", lambda m: "url(#" + id_map.get(m[1], m[1]) + ")", v)
             if recolor:
                 kl = k.split("}")[-1]
                 if kl == "fill" and recolor.get("fill") and _norm_color(v) not in ("none", "transparent", "#ffffff"):
@@ -1916,7 +1696,7 @@ def _register_asset_symbol(
             e.set(k, v)
 
     defs = _ensure_defs(doc, ns)
-    sym = ET.SubElement(defs, ns + "symbol", {"id": sym_id, "viewBox": f"0 0 {vw:g} {vh:g}"})
+    sym = ET.SubElement(defs, ns + "symbol", {"id": sym_id, "viewBox": f"0 0 {vw:g} {vh:g}", "overflow": "visible", "data-asset-symbol": "true"})
     container = ET.SubElement(sym, ns + "g", {"transform": f"translate({-left:g} {-top:g})"}) if (left != 0 or top != 0) else sym
     for ch in list(icon):
         if ch.tag.split("}")[-1] == "defs":
@@ -2037,7 +1817,7 @@ def bind(raw: str, bindings: list[dict[str, Any]], root: pathlib.Path) -> tuple[
                     scoped_classes.add(cname)
                     return "." + prefix + cname
                 e.text = re.sub(r"\.([A-Za-z_][A-Za-z0-9_-]*)", _scope_cls, e.text)
-                e.text = URL_REF_RE.sub(lambda m: "url(#" + ids.get(m[1], m[1]) + ")", e.text)
+                e.text = re.sub(r"url\(#([^)]+)\)", lambda m: "url(#" + ids.get(m[1], m[1]) + ")", e.text)
         for e in icon.iter():
             if e.get("id"):
                 e.set("id", ids[e.get("id")])
@@ -2046,7 +1826,7 @@ def bind(raw: str, bindings: list[dict[str, Any]], root: pathlib.Path) -> tuple[
             for k, v in list(e.attrib.items()):
                 if k.endswith("href") and v.startswith("#"):
                     v = "#" + ids.get(v[1:], v[1:])
-                e.set(k, URL_REF_RE.sub(lambda m: "url(#" + ids.get(m[1], m[1]) + ")", v))
+                e.set(k, re.sub(r"url\(#([^)]+)\)", lambda m: "url(#" + ids.get(m[1], m[1]) + ")", v))
 
         left, top, vw, vh = map(float, icon.get("viewBox").replace(",", " ").split())
         if min(w, h, vw, vh) <= 0:
@@ -2074,6 +1854,47 @@ def bind(raw: str, bindings: list[dict[str, Any]], root: pathlib.Path) -> tuple[
     return ET.tostring(doc, encoding="unicode"), facts
 
 
+def _inline_external_svg_images(raw: str, input_dir: pathlib.Path, source_dir: pathlib.Path | None = None) -> tuple[str, list[dict[str, Any]]]:
+    """Convert any local <image href='icon.svg'/> into inline <symbol>/<use> BEFORE safe_svg() rejects external href."""
+    if not re.search(r'href\s*=\s*["\x27][^"\x27#]+\.svg["\x27]', raw, re.I):
+        return raw, []
+    doc = ET.fromstring(raw)
+    ns = doc.tag[:-3] if doc.tag.endswith("svg") else f"{{{SVG_NS}}}"
+    registered: dict[str, tuple[str, float, float]] = {}
+    facts: list[dict[str, Any]] = []
+    for parent in list(doc.iter()):
+        for idx, ch in enumerate(list(parent)):
+            if ch.tag.split("}")[-1] != "image":
+                continue
+            href = ch.get("href") or ch.get(f"{{{XLINK_NS}}}href") or ""
+            if not href.lower().endswith(".svg") or href.startswith(("#", "data:", "http:", "https:")):
+                continue
+            cand = None
+            for base in ([source_dir] if source_dir else []) + [input_dir]:
+                p = (base / href).resolve()
+                if p.is_file() and p.is_relative_to(input_dir.resolve()):
+                    cand = p
+                    break
+            if not cand:
+                hits = [p for p in input_dir.rglob(pathlib.PurePosixPath(href).name) if p.is_file()]
+                cand = hits[0] if hits else None
+            if not cand:
+                continue
+            x, y = _parse_num(ch.get("x"), 0.0), _parse_num(ch.get("y"), 0.0)
+            w, h = _parse_num(ch.get("width"), 48.0), _parse_num(ch.get("height"), 48.0)
+            aid = cand.stem
+            sym_id, vw, vh = _register_asset_symbol(doc, ns, aid, cand, registered)
+            use_el = _make_use_el(ns, sym_id, vw, vh, x, y, w, h)
+            wrap = ET.Element(ns + "g", {"id": ch.get("id") or f"inlined_{aid}_{idx}", "data-asset": aid, "data-fit": "xMidYMid meet"})
+            wrap.append(use_el)
+            wrap.tail = ch.tail
+            pos = list(parent).index(ch)
+            parent.remove(ch)
+            parent.insert(pos, wrap)
+            facts.append({"target_id": wrap.get("id"), "asset_id": aid, "asset": _safe_rel(cand, input_dir), "symbol_id": sym_id, "match": "inlined_image_href", "sha256": sha256_file(cand), "slot": [str(x), str(y), str(w), str(h)]})
+    return ET.tostring(doc, encoding="unicode"), facts
+
+
 def auto_bind_assets(
     raw: str,
     manifest: dict[str, Any],
@@ -2083,7 +1904,7 @@ def auto_bind_assets(
     skip_ids: set[str] | None = None,
     allowed_assets: list[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Auto-bind matching assets on <g> and flat placeholders via token-boundary id/class/data-object OR inner <text> labels."""
+    """Auto-bind matching assets via id/class/data-object OR inner <text> label_ancestor fallback using <symbol>/<use>."""
     assets = manifest.get("assets") or {}
     if not assets:
         return raw, []
@@ -2119,42 +1940,14 @@ def auto_bind_assets(
     if not slug_to_aid:
         return raw, []
 
-    ordered_slugs = sorted((s for s in slug_to_aid if len(s) >= 3), key=len, reverse=True)
-
-    def _match_slug(raw_slug: str) -> str | None:
-        if not raw_slug:
-            return None
-        if raw_slug in slug_to_aid:
-            return slug_to_aid[raw_slug]
-        stripped = re.sub(r"_\d+$", "", raw_slug)
-        if stripped in slug_to_aid:
-            return slug_to_aid[stripped]
-        for cand in ordered_slugs:
-            if re.search(rf"(?:^|_){re.escape(cand)}(?:_|$)", raw_slug):
-                return slug_to_aid[cand]
-        return None
-
-    def _clean_label_for_slug(txt: str) -> str:
-        s = re.sub(r"^\s*(?:step\s*\d+[:.\-\s]*|\d+[.)\s]+|\([a-z0-9]+\)\s*)", "", txt, flags=re.I)
-        s = re.sub(r"\s*\([^)]*\)\s*", " ", s)
-        return s.strip()
-
     vb = (doc.get("viewBox") or "").replace(",", " ").split()
     canvas_w = float(vb[2]) if len(vb) == 4 else _parse_num(doc.get("width"), 1000.0)
     canvas_h = float(vb[3]) if len(vb) == 4 else _parse_num(doc.get("height"), 600.0)
     obj_styles = style.get("objects") if isinstance(style.get("objects"), dict) else {}
 
-    parent_map: dict[ET.Element, ET.Element] = {}
-    defs_els: set[ET.Element] = set()
-    for par in doc.iter():
-        if par.tag.split("}")[-1] in ("defs", "symbol", "marker"):
-            defs_els.update(par.iter())
-        for ch in list(par):
-            parent_map[ch] = par
-
     registered_syms: dict[str, tuple[str, float, float]] = {}
     existing_ids = {e.get("id") for e in doc.iter() if e.get("id")}
-    matched_els: set[ET.Element] = set()
+    matched_groups: set[ET.Element] = set()
     facts: list[dict[str, Any]] = []
 
     def _next_id(base: str) -> str:
@@ -2166,18 +1959,10 @@ def auto_bind_assets(
         existing_ids.add(cand)
         return cand
 
-    def _is_label_only_group(node: ET.Element) -> bool:
-        if node.tag.split("}")[-1] != "g":
-            return False
-        kids = list(node.iter())
-        has_text = any(k.tag.split("}")[-1] == "text" for k in kids)
-        has_geom = any(k.tag.split("}")[-1] in ("rect", "circle", "ellipse", "path", "polygon", "polyline", "line", "image", "use") for k in kids)
-        return has_text and not has_geom
-
     def _inject_into_group(g_el: ET.Element, aid: str, match_kind: str) -> None:
-        if g_el in matched_els:
+        if g_el in matched_groups:
             return
-        bb = _svg_element_bbox(g_el, include_text=False, exclude_connectors=True)
+        bb = _svg_element_bbox(g_el, include_text=False)
         if not bb:
             return
         # Guard against accidentally grabbing the entire outer canvas wrapper
@@ -2188,60 +1973,54 @@ def auto_bind_assets(
         recolor = obj_styles.get(aid) if isinstance(obj_styles.get(aid), dict) else None
         sym_id, vw, vh = _register_asset_symbol(doc, ns, aid, asset_p, registered_syms, recolor=recolor)
 
-        preserved_nodes: list[ET.Element] = []
-        text_els: list[ET.Element] = []
-        for ch in list(g_el):
-            ct = ch.tag.split("}")[-1]
-            if ct == "text":
-                preserved_nodes.append(ch)
-                text_els.append(ch)
-            elif _is_label_only_group(ch):
-                preserved_nodes.append(ch)
-                text_els.extend(k for k in ch.iter() if k.tag.split("}")[-1] == "text")
-            elif ct in ("line", "path", "polyline") and _is_connector_el(ch):
-                preserved_nodes.append(ch)
+        # Preserve direct <text>, nested label <g> containing <text>, and outer card <rect> if present!
+        children = list(g_el)
+        preserved_texts = [ch for ch in children if ch.tag.split("}")[-1] == "text"]
+        preserved_label_gs = [ch for ch in children if ch.tag.split("}")[-1] == "g" and any(d.tag.split("}")[-1] == "text" for d in ch.iter())]
+        direct_rects = [ch for ch in children if ch.tag.split("}")[-1] == "rect"]
+        card_rect = None
+        if len(children) >= 2 and direct_rects:
+            # Keep an outer card frame if it covers >=70% of the group AND contains other icon/text children
+            cand_r = max(direct_rects, key=lambda r: _parse_num(r.get("width")) * _parse_num(r.get("height")))
+            rw, rh = _parse_num(cand_r.get("width")), _parse_num(cand_r.get("height"))
+            if rw >= 0.70 * bb[2] and rh >= 0.70 * bb[3] and (preserved_texts or preserved_label_gs) and len(children) > len(preserved_texts) + 1:
+                card_rect = cand_r
 
-        # Prevent icon-over-text overlap when a card/box contains its label near the bottom
+        # Compute icon box strictly ABOVE bottom <text> so icon NEVER overlaps text labels
         ix, iy, iw, ih = bb[0], bb[1], bb[2], bb[3]
-        inside_text_ys: list[tuple[float, float]] = []
-        for t_el in text_els:
+        if card_rect is not None:
+            pad_x = min(10.0, iw * 0.12)
+            pad_y = min(8.0, ih * 0.10)
+            ix, iy, iw, ih = ix + pad_x, iy + pad_y, max(16.0, iw - 2 * pad_x), max(16.0, ih - 2 * pad_y)
+        all_t = preserved_texts + [d for lg in preserved_label_gs for d in lg.iter() if d.tag.split("}")[-1] == "text"]
+        bottom_t_tops = []
+        for t_el in all_t:
             if t_el.get("y") is not None:
-                ty = _parse_num(t_el.get("y"), -1e9)
+                ty = _parse_num(t_el.get("y"), 0.0)
                 fs = _parse_num(t_el.get("font-size"), 14.0)
-                if iy + 0.45 * ih <= ty <= iy + ih + 4.0:
-                    inside_text_ys.append((ty, fs))
-        keep_card_rect: ET.Element | None = None
-        if inside_text_ys:
-            min_ty, min_fs = min(inside_text_ys, key=lambda p: p[0])
-            # If the label sits in the bottom band (>= 62% height) of a bordered card rect, keep card frame & place icon above text
-            rects = [ch for ch in list(g_el) if ch.tag.split("}")[-1] == "rect"]
-            if len(rects) == 1 and min_ty >= iy + 0.62 * ih:
-                r0 = rects[0]
-                s_col = _norm_color(r0.get("stroke") or "")
-                if s_col and s_col not in ("none", "transparent"):
-                    keep_card_rect = r0
-            pad_top = 6.0 if keep_card_rect is not None else 2.0
-            trimmed_h = (min_ty - max(10.0, min_fs) - 4.0) - (iy + pad_top)
-            if trimmed_h >= 16.0:
-                iy = iy + pad_top
-                ih = trimmed_h
-                if keep_card_rect is not None:
-                    ix = ix + 8.0
-                    iw = max(16.0, iw - 16.0)
+                t_top = ty - fs * 0.90
+                if t_top > iy + 14.0 and ty <= bb[1] + bb[3] + fs:
+                    bottom_t_tops.append(t_top)
+        if bottom_t_tops:
+            avail_h = min(bottom_t_tops) - iy - 4.0
+            if avail_h >= 16.0:
+                ih = min(ih, avail_h)
 
         use_el = _make_use_el(ns, sym_id, vw, vh, ix, iy, iw, ih)
-        for ch in list(g_el):
+        for ch in children:
             g_el.remove(ch)
         if not g_el.get("id"):
             g_el.set("id", _next_id(aid))
         g_el.set("data-fit", "xMidYMid meet")
         g_el.set("data-asset", aid)
-        if keep_card_rect is not None:
-            g_el.append(keep_card_rect)
+        if card_rect is not None:
+            g_el.append(card_rect)
         g_el.append(use_el)
-        for p_node in preserved_nodes:
-            g_el.append(p_node)
-        matched_els.add(g_el)
+        for lg in preserved_label_gs:
+            g_el.append(lg)
+        for t_el in preserved_texts:
+            g_el.append(t_el)
+        matched_groups.add(g_el)
         facts.append({
             "target_id": g_el.get("id"),
             "asset_id": aid,
@@ -2249,119 +2028,64 @@ def auto_bind_assets(
             "symbol_id": sym_id,
             "match": match_kind,
             "sha256": sha256_file(asset_p),
-            "slot": [str(round(v, 2)) for v in (ix, iy, iw, ih)],
+            "slot": [str(v) for v in (ix, iy, iw, ih)],
         })
 
-    def _replace_flat_shape(shape_el: ET.Element, aid: str, match_kind: str) -> None:
-        if shape_el in matched_els:
-            return
-        parent = parent_map.get(shape_el)
-        if parent is None or parent in matched_els:
-            return
-        bb = _svg_element_bbox(shape_el)
-        if not bb:
-            return
-        if canvas_w > 0 and canvas_h > 0 and bb[2] > 0.78 * canvas_w and bb[3] > 0.78 * canvas_h:
-            return
-        asset_rel = assets[aid]["file"]
-        asset_p = local_file(input_dir, asset_rel)
-        recolor = obj_styles.get(aid) if isinstance(obj_styles.get(aid), dict) else None
-        sym_id, vw, vh = _register_asset_symbol(doc, ns, aid, asset_p, registered_syms, recolor=recolor)
-        use_el = _make_use_el(ns, sym_id, vw, vh, bb[0], bb[1], bb[2], bb[3])
-        tid = shape_el.get("id") or _next_id(aid)
-        wrapper = ET.Element(ns + "g", {"id": tid, "data-fit": "xMidYMid meet", "data-asset": aid})
-        for k in ("transform", "clip-path", "opacity"):
-            if k in shape_el.attrib:
-                wrapper.set(k, shape_el.get(k))
-        wrapper.append(use_el)
-        wrapper.tail = shape_el.tail
-        pos = list(parent).index(shape_el)
-        parent.remove(shape_el)
-        parent.insert(pos, wrapper)
-        matched_els.add(shape_el)
-        matched_els.add(wrapper)
-        facts.append({
-            "target_id": tid,
-            "asset_id": aid,
-            "asset": asset_rel,
-            "symbol_id": sym_id,
-            "match": f"flat_{match_kind}",
-            "sha256": sha256_file(asset_p),
-            "slot": [str(v) for v in bb],
-        })
-
-    # Pass 1: Match explicit data-object / id / class on <g> AND flat placeholders (<rect>/<circle>/<ellipse>/<image>)
+    # Pass 1: Match explicit id / data-object / class on <g>
     for el in list(doc.iter()):
-        tag = el.tag.split("}")[-1]
-        if el in defs_els or el in matched_els or tag not in ("g", "rect", "circle", "ellipse", "image"):
-            continue
-        # Skip if any ancestor was already matched
-        anc = parent_map.get(el)
-        skip_anc = False
-        while anc is not None:
-            if anc in matched_els:
-                skip_anc = True
-                break
-            anc = parent_map.get(anc)
-        if skip_anc:
+        if el.tag.split("}")[-1] != "g" or el in matched_groups:
             continue
         eid = el.get("id") or ""
-        if eid and (eid in skip or eid.lower() in ("bg", "background", "canvas", "canvas_bg", "series_canvas_bg")):
+        if eid and eid in skip:
             continue
         if el.get("data-asset"):
             continue
-        if tag == "g" and any(ch.tag.split("}")[-1] == "use" for ch in el):
+        # Skip groups already containing <use>
+        if any(ch.tag.split("}")[-1] == "use" for ch in el):
             continue
         aid = None
         mkind = ""
         for attr_name, label_kind in (("data-object", "data-object"), ("id", "id")):
-            cand = _match_slug(_slug_key(el.get(attr_name) or ""))
-            if cand:
-                aid, mkind = cand, label_kind
+            av = _slug_key(el.get(attr_name) or "")
+            if av in slug_to_aid:
+                aid, mkind = slug_to_aid[av], label_kind
+                break
+            # Strip numeric suffix e.g. sample_tube_2 -> sample_tube
+            av_base = re.sub(r"_\d+$", "", av)
+            if av_base in slug_to_aid:
+                aid, mkind = slug_to_aid[av_base], label_kind
                 break
         if not aid and el.get("class"):
             for cls_tok in (el.get("class") or "").split():
-                cand = _match_slug(_slug_key(cls_tok))
-                if cand:
-                    aid, mkind = cand, "class"
+                ck = _slug_key(cls_tok)
+                if ck in slug_to_aid:
+                    aid, mkind = slug_to_aid[ck], "class"
                     break
         if aid:
-            if tag == "g":
-                _inject_into_group(el, aid, mkind)
-            else:
-                _replace_flat_shape(el, aid, mkind)
+            _inject_into_group(el, aid, mkind)
 
-    # Pass 2: Object-label fallback (match <g> lacking id/class by its direct or nested label-group <text>)
+    # Pass 2: Object-label fallback (match <g> lacking id/class by its direct <text> label!)
     for el in list(doc.iter()):
-        if el.tag.split("}")[-1] != "g" or el in defs_els or el in matched_els:
+        if el.tag.split("}")[-1] != "g" or el in matched_groups:
             continue
         if el.get("id") in skip or el.get("data-asset"):
             continue
-        if any(ch.tag.split("}")[-1] == "use" for ch in el.iter()):
+        if any(ch.tag.split("}")[-1] == "use" for ch in el):
             continue
-        # Allow child <g> only if it is a label-only group (not another object container)
-        child_gs = [ch for ch in el if ch.tag.split("}")[-1] == "g"]
-        if any(not _is_label_only_group(cg) for cg in child_gs):
+        # Only consider leaf-ish object groups (no nested matched groups inside)
+        if any(ch.tag.split("}")[-1] == "g" for ch in el):
             continue
-        label_texts: list[str] = []
-        for ch in el:
-            ct = ch.tag.split("}")[-1]
-            if ct == "text":
-                t = "".join(ch.itertext()).strip()
-                if t:
-                    label_texts.append(t)
-            elif _is_label_only_group(ch):
-                for tk_el in ch.iter():
-                    if tk_el.tag.split("}")[-1] == "text":
-                        t = "".join(tk_el.itertext()).strip()
-                        if t:
-                            label_texts.append(t)
-        if not label_texts:
+        direct_texts = ["".join(ch.itertext()).strip() for ch in el if ch.tag.split("}")[-1] == "text"]
+        if not direct_texts:
             continue
-        for txt in label_texts:
-            cand = _match_slug(_slug_key(txt)) or _match_slug(_slug_key(_clean_label_for_slug(txt)))
-            if cand:
-                _inject_into_group(el, cand, "label_ancestor")
+        for txt in direct_texts:
+            tk = _slug_key(txt)
+            if tk in slug_to_aid:
+                _inject_into_group(el, slug_to_aid[tk], "label_ancestor")
+                break
+            tk_base = _slug_key(re.sub(r"\s*\([^)]*\)\s*", " ", txt))
+            if tk_base and tk_base in slug_to_aid:
+                _inject_into_group(el, slug_to_aid[tk_base], "label_ancestor")
                 break
 
     return ET.tostring(doc, encoding="unicode"), facts
@@ -2699,7 +2423,6 @@ def panel_check(before: str, after: str, required: list[str], term_map: dict[str
             )
             for el in doc.iter()
             if el.tag.split("}")[-1] not in ("title", "desc", "metadata", "style")
-            and el.get("id") != "series_canvas_bg"
         ]
         return words, routes, doc.get("viewBox")
 
@@ -2712,11 +2435,12 @@ def panel_check(before: str, after: str, required: list[str], term_map: dict[str
             raise ValueError("lost panel text: " + str(token))
     pattern = r"[-+−]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?%?"
     for x, y in zip(src, dst):
-        exp_x = (_apply_terms_idempotent(x, term_map) or x) if term_map else x
-        if re.findall(pattern, exp_x) != re.findall(pattern, y):
+        # Allow explicitly authorized terms.csv / term_replacements unit/symbol normalizations (e.g. 10 ml -> 10 mL, 37 C -> 37 °C)
+        x_exp = (_apply_terms_idempotent(x, term_map) or x) if term_map else x
+        if re.findall(pattern, x_exp) != re.findall(pattern, y):
             raise ValueError("numeric label drift: " + x + " -> " + y)
         units = r"(?<=\d)\s*([μµa-zA-Z°%℃]+(?:/[μµa-zA-Z]+)?)"
-        if re.findall(units, exp_x.replace("µ", "μ")) != re.findall(units, y.replace("µ", "μ")):
+        if re.findall(units, x_exp.replace("µ", "μ")) != re.findall(units, y.replace("µ", "μ")):
             raise ValueError("unit or suffix drift")
 
         def notation(label: str):
@@ -2728,7 +2452,7 @@ def panel_check(before: str, after: str, required: list[str], term_map: dict[str
             )
             return marks, tokens
 
-        if notation(exp_x) != notation(y):
+        if notation(x_exp) != notation(y):
             raise ValueError("scientific symbol or unit changed: " + x + " -> " + y)
     return dict(text_nodes=len(src), path_and_line_count=len(lines), viewBox=view, labels=dst)
 
@@ -2829,18 +2553,26 @@ def _audit_required_counts(
         counts_by_fig[stem] = fc
 
     mismatches: list[dict[str, Any]] = []
-    for aid, req_spec in required_counts.items():
+    for key_outer, req_spec in required_counts.items():
+        outer_stem = pathlib.PurePosixPath(str(key_outer)).stem.lower()
         if isinstance(req_spec, dict):
-            for fig_k, exp_n in req_spec.items():
-                fstem = pathlib.PurePosixPath(str(fig_k)).stem.lower()
-                if fstem in counts_by_fig:
-                    act = counts_by_fig[fstem].get(aid, 0)
+            # Support BOTH figure-first {series_a: {sample_tube: 2}} AND asset-first {sample_tube: {series_a: 2}}
+            if outer_stem in counts_by_fig and key_outer not in (manifest.get("assets") or {}):
+                for aid_k, exp_n in req_spec.items():
+                    act = counts_by_fig[outer_stem].get(str(aid_k), 0)
                     if act != int(exp_n):
-                        mismatches.append({"figure": fstem, "asset_id": aid, "expected": int(exp_n), "actual": act})
+                        mismatches.append({"figure": outer_stem, "asset_id": str(aid_k), "expected": int(exp_n), "actual": act})
+            else:
+                for fig_k, exp_n in req_spec.items():
+                    fstem = pathlib.PurePosixPath(str(fig_k)).stem.lower()
+                    if fstem in counts_by_fig:
+                        act = counts_by_fig[fstem].get(str(key_outer), 0)
+                        if act != int(exp_n):
+                            mismatches.append({"figure": fstem, "asset_id": str(key_outer), "expected": int(exp_n), "actual": act})
         elif isinstance(req_spec, int):
-            total_act = sum(fc.get(aid, 0) for fc in counts_by_fig.values())
+            total_act = sum(fc.get(str(key_outer), 0) for fc in counts_by_fig.values())
             if total_act != req_spec:
-                mismatches.append({"figure": "*", "asset_id": aid, "expected": req_spec, "actual": total_act})
+                mismatches.append({"figure": "*", "asset_id": str(key_outer), "expected": req_spec, "actual": total_act})
     return {
         "checked": True,
         "passed": len(mismatches) == 0,
@@ -2939,13 +2671,16 @@ def cmd_build(args: argparse.Namespace) -> int:
                 spec["required_counts"] = raw_am["required_counts"]
 
     st = spec.get("style_tokens") if isinstance(spec.get("style_tokens"), dict) else {}
-    if not st or not _style_value(st, "font_family"):
+    if not st or not _style_value(st, "font_family", "font", "primary_font", "family"):
         errors.append("style_tokens must define canonical font_family and visual tokens for reuse.")
 
     color_map = spec.get("color_remapping") if isinstance(spec.get("color_remapping"), dict) else {}
-    term_map = dict(spec.get("term_replacements")) if isinstance(spec.get("term_replacements"), dict) else {}
-    if not term_map and spec.get("auto_load_terms", True):
-        term_map = _load_terms_from_dir(input_dir)
+    term_map = spec.get("term_replacements") if isinstance(spec.get("term_replacements"), dict) else {}
+    if not term_map:
+        _, auto_tm = sh.load_terms_from_input_dir(input_dir)
+        if auto_tm:
+            term_map = auto_tm
+    applied_color_map: dict[str, str] = {_norm_color(k): _norm_color(v) for k, v in color_map.items() if k and isinstance(v, str)}
     target_svgs = spec.get("target_svgs") if isinstance(spec.get("target_svgs"), list) else []
     compose_specs = spec.get("compose_figures") or spec.get("panel_plan") or []
     external_specs = spec.get("external_figures") or spec.get("backfill_figures") or []
@@ -3020,17 +2755,26 @@ def cmd_build(args: argparse.Namespace) -> int:
         try:
             sp = local_file(input_dir, rel)
             raw_svg = sp.read_text(encoding="utf-8-sig")
+            pre_inlined, inline_facts = _inline_external_svg_images(raw_svg, input_dir, sp.parent)
             explicit_list = bindings.get(rel, [])
-            bound_svg, facts = bind(raw_svg, explicit_list, input_dir)
+            bound_svg, facts = bind(pre_inlined, explicit_list, input_dir)
+            facts = inline_facts + facts
             if auto_bind_enabled and manifest["assets"]:
-                skip_ids = {b["target_id"] for b in explicit_list if isinstance(b, dict) and b.get("target_id")}
+                skip_ids = {b["target_id"] for b in explicit_list if isinstance(b, dict) and b.get("target_id")} | {f["target_id"] for f in inline_facts if f.get("target_id")}
                 bound_svg, auto_facts = auto_bind_assets(
                     bound_svg, manifest, input_dir, st, term_map, skip_ids=skip_ids, allowed_assets=allowed_auto
                 )
                 facts = facts + auto_facts
             changes_here: list[tuple[str, str]] = []
-            out_svg = harmonize(bound_svg, st, color_map, term_map, changes_out=changes_here)
+            out_svg = harmonize(bound_svg, st, color_map, term_map, changes_out=changes_here, applied_color_map_out=applied_color_map)
             audit = panel_check(bound_svg, out_svg, spec.get("protected_by_file", {}).get(rel, []), term_map=term_map)
+            # End-to-end raw_svg -> out_svg text preservation guard (catches labels lost during binding!)
+            raw_root_chk = ET.fromstring(raw_svg)
+            raw_texts_chk = ["".join(el.itertext()).strip() for el in raw_root_chk.iter() if el.tag.split("}")[-1] == "text" and "".join(el.itertext()).strip()]
+            out_root_chk = ET.fromstring(out_svg)
+            out_texts_chk = ["".join(el.itertext()).strip() for el in out_root_chk.iter() if el.tag.split("}")[-1] == "text" and "".join(el.itertext()).strip()]
+            if len(out_texts_chk) < len(raw_texts_chk):
+                raise ValueError(f"end-to-end text loss during asset binding: raw={len(raw_texts_chk)} -> out={len(out_texts_chk)}")
             out_rel = _route_svg_rel(rel)
             if out_rel in processed_svgs:
                 errors.append("duplicate_output_path:" + out_rel)
@@ -3209,15 +2953,15 @@ def cmd_build(args: argparse.Namespace) -> int:
     all_delivered_svgs = [df for df in delivered if df.lower().endswith(".svg") and (output_dir / df).is_file()]
 
     svg_fonts_after: dict[str, list[str]] = {}
-    svg_font_sizes_after: dict[str, list[str]] = {}
-    svg_strokes_after: dict[str, list[str]] = {}
     svg_colors_after: dict[str, list[str]] = {}
     off_font_panels: list[str] = []
     off_palette_after: dict[str, list[str]] = {}
     remaining_terms: dict[str, list[str]] = {}
     remaining_style_blocks: list[str] = []
-    allowed_palette = _extract_palette_hexes(st) | {_norm_color(v) for v in color_map.values() if isinstance(v, str)} | {"#ffffff", "#000000"}
-    canon_font = str(_style_value(st, "font_family", "font", "primary_font", default="") or "").strip()
+    raw_pal_all = _extract_palette_hexes(st) | {_norm_color(v) for v in applied_color_map.values() if isinstance(v, str)}
+    role_pal_audit = sh.build_role_palette(st, raw_pal_all, _norm_color, _style_value)
+    allowed_palette = role_pal_audit["allowed_all"]
+    canon_font = str(_style_value(st, "font_family", "font", "primary_font", "family", default="") or "").strip()
 
     panel_audit_rows: list[dict[str, Any]] = []
     for sname in all_delivered_svgs:
@@ -3226,8 +2970,6 @@ def cmd_build(args: argparse.Namespace) -> int:
         fnts = prof.get("fonts", [])
         cols = prof.get("colors", [])
         svg_fonts_after[sname] = fnts
-        svg_font_sizes_after[sname] = prof.get("font_sizes", [])
-        svg_strokes_after[sname] = prof.get("stroke_widths", [])
         svg_colors_after[sname] = cols
         if prof.get("has_style_blocks"):
             remaining_style_blocks.append(sname)
@@ -3244,7 +2986,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 raw_txt = "\n".join("".join(el.itertext()) for el in root_s.iter() if el.tag.split("}")[-1] == "text")
             except Exception:
                 pass
-            leaked = _find_remaining_source_terms(raw_txt, term_map)
+            leaked = sh.find_remaining_source_terms(raw_txt, term_map)
             if leaked:
                 remaining_terms[sname] = leaked
         png_rel = _route_png_rel(sname)
@@ -3280,31 +3022,34 @@ def cmd_build(args: argparse.Namespace) -> int:
     if raster_consistency.get("max_bg_rgb_delta", 0) > 20:
         warnings.append(f"raster_background_drift: max_bg_rgb_delta={raster_consistency['max_bg_rgb_delta']}")
 
+    visual_geom_audit = sh.programmatic_svg_visual_audit(
+        [(sname, output_dir / sname) for sname in all_delivered_svgs],
+        _parse_num,
+        _norm_color,
+    )
+    if not visual_geom_audit["passed"]:
+        warnings.append(f"svg_geometry_audit_issues: {visual_geom_audit['issues'][:6]}")
+
     consistency_audit = {
         "canonical_font_family": canon_font,
         "uniform_font_family": len(off_font_panels) == 0,
         "off_font_panels": off_font_panels,
         "remaining_style_blocks": remaining_style_blocks,
         "svg_fonts_by_panel": svg_fonts_after,
-        "font_sizes_by_panel": svg_font_sizes_after,
-        "stroke_widths_by_panel": svg_strokes_after,
         "svg_colors_by_panel": svg_colors_after,
         "off_palette_colors_by_panel": off_palette_after,
         "remaining_source_terms": remaining_terms,
         "asset_count_audit": asset_count_audit,
+        "visual_geometry_audit": visual_geom_audit,
         "raster_series_consistency": raster_consistency,
         "render_backends": render_backends,
     }
-    contact_meta = None
-    try:
-        contact_meta = render_contact_sheet(
-            raster_for_sheet,
-            work_dir / "series_contact_sheet.png",
-            swatches=_extract_palette_swatches(st),
-            font_label=canon_font,
-        )
-    except Exception as exc:
-        warnings.append(f"contact_sheet_skipped:{exc}")
+    contact_meta = render_contact_sheet(
+        raster_for_sheet,
+        work_dir / "series_contact_sheet.png",
+        swatches=_extract_palette_swatches(st),
+        font_label=canon_font,
+    )
 
     combined_svg_txt = "\n".join((output_dir / f).read_text(encoding="utf-8", errors="replace") for f in all_delivered_svgs if (output_dir / f).is_file())
     for item in spec.get("preserved_scientific_items", []) or []:
@@ -3312,15 +3057,24 @@ def cmd_build(args: argparse.Namespace) -> int:
         if s and combined_svg_txt and s not in combined_svg_txt and s not in _html.unescape(combined_svg_txt):
             errors.append(f"preserved_scientific_item_lost: `{s}`")
 
+    resolved_bindings: dict[str, list[dict[str, Any]]] = {k: list(v) for k, v in bindings.items() if isinstance(v, list)}
+    for fig_rel, flist in panel_asset_facts.items():
+        if flist and fig_rel not in resolved_bindings:
+            resolved_bindings[fig_rel] = [
+                {k: f.get(k) for k in ("target_id", "asset_id", "asset", "symbol_id", "match", "slot")}
+                for f in flist
+            ]
+
     style_cfg_payload = {
-        "schema": "series-style-config/v7.1",
+        "schema": "series-style-config/v7.5",
         "case_id": cid,
         "engine_version": ENGINE_VERSION,
         "locked": True,
         "style_tokens": st,
+        "role_palette": {k: v for k, v in role_pal_audit.items() if k != "allowed_all"},
         "palette_swatches": dict(_extract_palette_swatches(st)),
         "raster_checks": checks,
-        "color_remapping": color_map,
+        "color_remapping": applied_color_map,
         "term_replacements": term_map,
         "consistency_audit": consistency_audit,
         "reuse_recipe": {
@@ -3330,7 +3084,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         },
     }
     assets_map_payload = {
-        "schema": "series-asset-mapping/v7.1",
+        "schema": "series-asset-mapping/v7.5",
         "case_id": cid,
         "engine_version": ENGINE_VERSION,
         "locked": True,
@@ -3339,7 +3093,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         "stage_to_asset": manifest.get("stage_to_asset", {}),
         "required_counts": req_counts,
         "asset_count_audit": asset_count_audit,
-        "asset_bindings": bindings,
+        "asset_bindings": resolved_bindings,
         "panels": panels,
         "contact_sheet": contact_meta,
         "output_sha256": digests,
@@ -3451,15 +3205,25 @@ def cmd_build(args: argparse.Namespace) -> int:
         for k, v in contract_raw.items():
             if isinstance(v, dict) and v.get("type") == "path":
                 rel = v.get("value") or base_result.get(k)
+                if not rel:
+                    kl = k.lower()
+                    if any(tok in kl for tok in ("style", "config", "theme", "token")):
+                        rel = style_cfg_rel
+                    elif any(tok in kl for tok in ("asset", "map", "icon")):
+                        rel = asset_map_rel
+                    elif any(tok in kl for tok in ("report", "guide", "summary")):
+                        rel = report_rel
+                    elif any(tok in kl for tok in ("fig", "series", "svg", "panel")):
+                        rel = svg_list[0] if svg_list else (delivered[0] if delivered else "")
                 if isinstance(rel, str) and rel and not pathlib.Path(rel).is_absolute() and ".." not in pathlib.Path(rel).parts:
                     target_p = output_dir / rel
-                    if not target_p.is_file() and target_p.suffix.lower() == ".json":
+                    if not target_p.exists() and target_p.suffix.lower() == ".json":
                         kl = k.lower()
                         if any(tok in kl for tok in ("style", "config", "theme", "token")):
                             write_json_lf(target_p, style_cfg_payload)
                         elif any(tok in kl for tok in ("asset", "map", "icon")):
                             write_json_lf(target_p, assets_map_payload)
-                    if target_p.is_file():
+                    if target_p.is_file() or (target_p.is_dir() and any(target_p.iterdir())):
                         base_result[k] = rel
                     elif v.get("required", True):
                         errors.append("missing contract path: " + k)
@@ -3499,13 +3263,14 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 1 if args.strict else 0
     print(
         f"BUILD PASS: case_id={cid} delivered_figures={len(delivered)} (svg={len(svg_list)}, png={len(png_list)}) "
-        f"warnings={len(warnings)} contact_sheet={(contact_meta or {}).get('contact_sheet', 'none')}"
+        f"geom_audit={'PASS' if visual_geom_audit['passed'] else 'WARN'} warnings={len(warnings)} "
+        f"contact_sheet={(contact_meta or {}).get('contact_sheet', 'none')}"
     )
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Scientific Figure Series Asset & Style Unification Engine v7.1 (G01).")
+    parser = argparse.ArgumentParser(description="Scientific Figure Series Asset & Style Unification Engine v4.1 (G01).")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_i = sub.add_parser("init", help="Inventory series SVGs/rasters, disambiguate assets, detect missing contract figures, and emit starter spec.")
